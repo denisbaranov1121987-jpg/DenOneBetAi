@@ -27,6 +27,9 @@ import java.util.Iterator;
 
 public class MainActivity extends Activity {
 
+    // Метка сборки — видна в диагностике, по ней проверяем, что APK новый
+    private static final String BUILD_TAG = "сборка 30.12.2";
+
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private static final int FILE_CHOOSER_REQUEST = 1001;
@@ -51,6 +54,9 @@ public class MainActivity extends Activity {
       + "if(typeof Blob!=='undefined'&&body instanceof Blob){return of(input,init);}"
       + "if(typeof body==='object'){try{body=JSON.stringify(body);}catch(e){body=String(body);}}"
       + "else{body=String(body);}}"
+      + "var jsCheck='na';"
+      + "if(body&&method!=='GET'){try{JSON.parse(body);jsCheck='строгий-ok';}catch(e){jsCheck='строгий-сломан: '+String(e.message||e).slice(0,80);}}"
+      + "headers['X-DB-JsonCheck']=jsCheck;"
       + "var raw=window.AndroidBridge.httpRequest(url,method,JSON.stringify(headers),(body==null?'':body));"
       + "var r=JSON.parse(raw);"
       + "if(r.error){return Promise.reject(new Error(r.error));}"
@@ -230,22 +236,20 @@ public class MainActivity extends Activity {
                     }
                 }
 
-                String diag = "";
+                String diag = BUILD_TAG;
                 if (body != null && !body.isEmpty()
                         && !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)) {
 
-                    // Пересобираем JSON строго: снисходительный парсер Android
-                    // пропускает то, что строгий сервер отвергает
                     String normalized = normalizeJson(body);
                     if (normalized != null) {
                         if (!normalized.equals(body)) {
-                            diag = "JSON: пересобран (" + body.length() + " -> " + normalized.length() + " симв.)";
+                            diag += " | JSON: пересобран (" + body.length() + " -> " + normalized.length() + " симв.)";
                         } else {
-                            diag = "JSON: ok";
+                            diag += " | JSON: ok (байт-в-байт)";
                         }
                         body = normalized;
                     } else {
-                        diag = "JSON: не разобран";
+                        diag += " | JSON: не разобран";
                     }
 
                     conn.setDoOutput(true);
@@ -265,12 +269,20 @@ public class MainActivity extends Activity {
                 String text = is == null ? "" : readStream(is);
 
                 if (code >= 300) {
-                    String start = (body == null || body.isEmpty())
-                            ? "пусто"
-                            : body.substring(0, Math.min(120, body.length()));
-                    text = text + "\n\n[ДИАГНОСТИКА] " + method + " " + url
-                            + (diag.isEmpty() ? "" : " | " + diag)
-                            + " | начало тела: " + start;
+                    String bodyDump;
+                    if (body == null || body.isEmpty()) {
+                        bodyDump = "пусто";
+                    } else if (body.length() <= 3000) {
+                        bodyDump = "ПОЛНОЕ ТЕЛО:\n" + body;
+                    } else {
+                        bodyDump = "длина " + body.length() + " симв., начало: "
+                                + body.substring(0, Math.min(200, body.length()))
+                                + " ... конец: "
+                                + body.substring(body.length() - Math.min(200, body.length()));
+                    }
+                    text = text + "\n\n[ДИАГНОСТИКА " + BUILD_TAG + "] " + method + " " + url
+                            + " | " + diag
+                            + " | тело: " + bodyDump;
                 }
 
                 JSONObject out = new JSONObject();
@@ -281,7 +293,7 @@ public class MainActivity extends Activity {
                 try {
                     JSONObject out = new JSONObject();
                     String msg = e.getMessage() == null ? "network error" : e.getMessage();
-                    out.put("error", msg + " [адрес: " + (url == null ? "?" : url) + "]");
+                    out.put("error", msg + " [" + BUILD_TAG + ", адрес: " + (url == null ? "?" : url) + "]");
                     return out.toString();
                 } catch (Exception ignored) {
                     return "{\"error\":\"network error\"}";
@@ -291,8 +303,6 @@ public class MainActivity extends Activity {
             }
         }
 
-        // Разбираем тело и сериализуем заново — в строгом JSON без сырых
-        // переносов, одинарных кавычек и прочих вольностей парсера Android
         private String normalizeJson(String s) {
             try {
                 Object parsed = new JSONTokener(s).nextValue();
