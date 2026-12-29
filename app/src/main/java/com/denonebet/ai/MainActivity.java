@@ -251,6 +251,15 @@ public class MainActivity extends Activity {
                 }
                 String text = is == null ? "" : readStream(is);
 
+                // Диагностика: к ответу с ошибкой прикрепляем адрес и начало тела запроса
+                if (code >= 300) {
+                    String bodyStart = (body == null || body.isEmpty())
+                            ? "пусто"
+                            : body.substring(0, Math.min(150, body.length()));
+                    text = text + "\n\n[ДИАГНОСТИКА] " + method + " " + url
+                            + " | тело запроса (начало): " + bodyStart;
+                }
+
                 JSONObject out = new JSONObject();
                 out.put("status", code);
                 out.put("body", text);
@@ -259,7 +268,7 @@ public class MainActivity extends Activity {
                 try {
                     JSONObject out = new JSONObject();
                     String msg = e.getMessage() == null ? "network error" : e.getMessage();
-                    out.put("error", msg);
+                    out.put("error", msg + " [адрес: " + (url == null ? "?" : url) + "]");
                     return out.toString();
                 } catch (Exception ignored) {
                     return "{\"error\":\"network error\"}";
