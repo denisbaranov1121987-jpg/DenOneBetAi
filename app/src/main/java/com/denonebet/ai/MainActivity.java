@@ -27,8 +27,7 @@ import java.util.Iterator;
 
 public class MainActivity extends Activity {
 
-    // Метка сборки — видна в диагностике, по ней проверяем, что APK новый
-    private static final String BUILD_TAG = "сборка 30.12.2";
+    private static final String BUILD_TAG = "сборка 30.12.3";
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
@@ -208,13 +207,16 @@ public class MainActivity extends Activity {
                 conn.setRequestProperty("User-Agent", "DenOneBetAI/1.0 (Android)");
 
                 boolean hasContentType = false;
+                String jsCheck = "";
                 if (headersJson != null && !headersJson.isEmpty()) {
                     try {
                         JSONObject h0 = new JSONObject(headersJson);
                         Iterator<String> i0 = h0.keys();
                         while (i0.hasNext()) {
                             String k0 = i0.next();
-                            if (k0 != null && k0.equalsIgnoreCase("content-type")) hasContentType = true;
+                            if (k0 == null) continue;
+                            if (k0.equalsIgnoreCase("content-type")) hasContentType = true;
+                            if (k0.equalsIgnoreCase("x-db-jsoncheck")) jsCheck = h0.optString(k0, "");
                         }
                     } catch (Exception ignored) {}
                 }
@@ -230,16 +232,27 @@ public class MainActivity extends Activity {
                         String v = hs.optString(k, "");
                         if (!v.isEmpty() && !k.equalsIgnoreCase("content-length")
                                 && !k.equalsIgnoreCase("user-agent")
-                                && !k.equalsIgnoreCase("content-type")) {
+                                && !k.equalsIgnoreCase("content-type")
+                                && !k.equalsIgnoreCase("x-db-jsoncheck")) {
                             conn.setRequestProperty(k, v);
                         }
                     }
                 }
 
-                String diag = BUILD_TAG;
+                String diag = BUILD_TAG
+                        + (jsCheck.isEmpty() ? "" : " | " + jsCheck);
                 if (body != null && !body.isEmpty()
                         && !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)) {
 
+                    // 1) Отрезаем мусор после закрытия JSON — строгий сервер на нём падает
+                    StringBuilder tailNote = new StringBuilder();
+                    String cut = trimJsonTail(body, tailNote);
+                    if (cut != null && !cut.equals(body)) {
+                        body = cut;
+                        diag += " | " + tailNote;
+                    }
+
+                    // 2) Пересобираем JSON в строгой сериализации
                     String normalized = normalizeJson(body);
                     if (normalized != null) {
                         if (!normalized.equals(body)) {
@@ -312,6 +325,43 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 return null;
             }
+        }
+
+        // Ищем конец JSON по балансу скобок и отрезаем всё после него
+        private String trimJsonTail(String s, StringBuilder note) {
+            if (s == null || s.isEmpty()) return s;
+            char c0 = s.charAt(0);
+            if (c0 != '{' && c0 != '[') return s;
+            int depth = 0;
+            boolean inStr = false;
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                if (inStr) {
+                    if (c == '\\') { i++; continue; }
+                    if (c == '"') inStr = false;
+                    continue;
+                }
+                if (c == '"') { inStr = true; continue; }
+                if (c == '{' || c == '[') depth++;
+                else if (c == '}' || c == ']') {
+                    depth--;
+                    if (depth == 0) {
+                        String jsonPart = s.substring(0, i + 1);
+                        String tail = s.substring(i + 1);
+                        boolean blank = true;
+                        for (int j = 0; j < tail.length(); j++) {
+                            if (!Character.isWhitespace(tail.charAt(j))) { blank = false; break; }
+                        }
+                        if (!blank) {
+                            note.setLength(0);
+                            String shown = tail.length() > 100 ? tail.substring(0, 100) : tail;
+                            note.append("JSON: отрезан хвост (").append(tail.length()).append(" симв.): ").append(shown);
+                        }
+                        return jsonPart;
+                    }
+                }
+            }
+            return s;
         }
 
         @JavascriptInterface
