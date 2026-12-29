@@ -27,7 +27,7 @@ import java.util.Iterator;
 
 public class MainActivity extends Activity {
 
-    private static final String BUILD_TAG = "сборка 30.12.5";
+    private static final String BUILD_TAG = "сборка 30.12.6";
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
@@ -53,9 +53,6 @@ public class MainActivity extends Activity {
       + "if(typeof Blob!=='undefined'&&body instanceof Blob){return of(input,init);}"
       + "if(typeof body==='object'){try{body=JSON.stringify(body);}catch(e){body=String(body);}}"
       + "else{body=String(body);}}"
-      + "var jsCheck='na';"
-      + "if(body&&method!=='GET'){try{JSON.parse(body);jsCheck='строгий-ok';}catch(e){jsCheck='строгий-сломан: '+String(e.message||e).slice(0,80);}}"
-      + "headers['X-DB-JsonCheck']=jsCheck;"
       + "var raw=window.AndroidBridge.httpRequest(url,method,JSON.stringify(headers),(body==null?'':body));"
       + "var r=JSON.parse(raw);"
       + "if(r.error){return Promise.reject(new Error(r.error));}"
@@ -206,27 +203,32 @@ public class MainActivity extends Activity {
                 conn.setRequestMethod(method == null || method.isEmpty() ? "GET" : method);
                 conn.setRequestProperty("User-Agent", "DenOneBetAI/1.0 (Android)");
 
-                String jsCheck = "";
+                boolean willSendBody = body != null && !body.isEmpty()
+                        && !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method);
+
+                // Развилка: api.giga.chat — только JSON с принудительным типом;
+                // остальные адреса (oauth и прочие) — Content-Type от страницы
+                boolean isGigaApi = url != null && url.contains("api.giga.chat");
+                boolean hasContentType = false;
+                String pageContentType = "";
                 if (headersJson != null && !headersJson.isEmpty()) {
                     try {
                         JSONObject h0 = new JSONObject(headersJson);
                         Iterator<String> i0 = h0.keys();
                         while (i0.hasNext()) {
                             String k0 = i0.next();
-                            if (k0 != null && k0.equalsIgnoreCase("x-db-jsoncheck")) {
-                                jsCheck = h0.optString(k0, "");
+                            if (k0 == null) continue;
+                            if (k0.equalsIgnoreCase("content-type")) {
+                                hasContentType = true;
+                                pageContentType = h0.optString(k0, "");
                             }
                         }
                     } catch (Exception ignored) {}
                 }
-
-                boolean willSendBody = body != null && !body.isEmpty()
-                        && !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method);
-
-                // Для любого запроса с телом Content-Type задаём принудительно.
-                // Метка от страницы (даже text/plain) больше не должна проходить.
-                if (willSendBody) {
+                if (willSendBody && isGigaApi) {
                     conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                } else if (willSendBody && hasContentType) {
+                    conn.setRequestProperty("Content-Type", pageContentType);
                 }
 
                 if (headersJson != null && !headersJson.isEmpty()) {
@@ -239,37 +241,43 @@ public class MainActivity extends Activity {
                         if (k.equalsIgnoreCase("content-length")) continue;
                         if (k.equalsIgnoreCase("user-agent")) continue;
                         if (k.equalsIgnoreCase("host")) continue;
-                        if (k.equalsIgnoreCase("content-type")) continue;
+                        if (k.equalsIgnoreCase("content-type")) continue; // уже обработан выше
                         if (k.equalsIgnoreCase("x-db-jsoncheck")) continue;
                         conn.setRequestProperty(k, v);
                     }
                 }
 
-                String diag = BUILD_TAG
-                        + (jsCheck.isEmpty() ? "" : " | " + jsCheck)
-                        + (willSendBody ? " | Content-Type: application/json (принудительно)" : "");
+                String diag = BUILD_TAG;
+                if (willSendBody) {
+                    diag += " | Content-Type: " + (isGigaApi
+                            ? "application/json (принудительно)"
+                            : (hasContentType && !pageContentType.isEmpty() ? pageContentType + " (от страницы)" : "не задан"));
+
+                    // Ремонт JSON делаем только для GigaChat API:
+                    // у oauth тело форм-кодированное, его трогать нельзя
+                    if (isGigaApi) {
+                        StringBuilder tailNote = new StringBuilder();
+                        String cut = trimJsonTail(body, tailNote);
+                        if (cut != null && !cut.equals(body)) {
+                            body = cut;
+                            diag += " | " + tailNote;
+                        }
+
+                        String normalized = normalizeJson(body);
+                        if (normalized != null) {
+                            if (!normalized.equals(body)) {
+                                diag += " | JSON: пересобран (" + body.length() + " -> " + normalized.length() + " симв.)";
+                            } else {
+                                diag += " | JSON: ok (байт-в-байт)";
+                            }
+                            body = normalized;
+                        } else {
+                            diag += " | JSON: не разобран";
+                        }
+                    }
+                }
 
                 if (willSendBody) {
-
-                    StringBuilder tailNote = new StringBuilder();
-                    String cut = trimJsonTail(body, tailNote);
-                    if (cut != null && !cut.equals(body)) {
-                        body = cut;
-                        diag += " | " + tailNote;
-                    }
-
-                    String normalized = normalizeJson(body);
-                    if (normalized != null) {
-                        if (!normalized.equals(body)) {
-                            diag += " | JSON: пересобран (" + body.length() + " -> " + normalized.length() + " симв.)";
-                        } else {
-                            diag += " | JSON: ok (байт-в-байт)";
-                        }
-                        body = normalized;
-                    } else {
-                        diag += " | JSON: не разобран";
-                    }
-
                     conn.setDoOutput(true);
                     byte[] data = body.getBytes(StandardCharsets.UTF_8);
                     conn.setFixedLengthStreamingMode(data.length);
