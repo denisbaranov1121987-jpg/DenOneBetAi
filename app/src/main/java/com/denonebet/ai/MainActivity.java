@@ -14,6 +14,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import org.json.JSONObject;
+import org.json.JSONTokener;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -29,8 +30,6 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private static final int FILE_CHOOSER_REQUEST = 1001;
 
-    // Перехватчик fetch: запросы идут через Java-мост, старый адрес
-    // GigaChat переписывается на новый, объекты сериализуются в JSON
     private static final String FETCH_SHIM =
         "(function(){if(window.__dbBridge){return;}window.__dbBridge=true;"
       + "var of=window.fetch.bind(window);"
@@ -58,7 +57,6 @@ public class MainActivity extends Activity {
       + "}catch(e){return Promise.reject(new Error(String((e&&e.message)||e)));}};"
       + "})();";
 
-    // Восстановление сохранённого состояния до скриптов страницы
     private static final String STATE_RESTORE =
         "(function(){try{"
       + "var s=window.AndroidBridge.getPersist();"
@@ -66,7 +64,6 @@ public class MainActivity extends Activity {
       + "for(var k in o){if(Object.prototype.hasOwnProperty.call(o,k)){localStorage.setItem(k,o[k]);}}}"
       + "}catch(e){}})();";
 
-    // Сохранение состояния: интервал + сворачивание/выход
     private static final String STATE_HOOKS =
         "(function(){if(window.__dbSave){return;}window.__dbSaveHook=true;"
       + "window.__dbSave=function(){try{window.AndroidBridge.persistState(JSON.stringify(localStorage));}catch(e){}};"
@@ -203,7 +200,6 @@ public class MainActivity extends Activity {
                 conn.setRequestMethod(method == null || method.isEmpty() ? "GET" : method);
                 conn.setRequestProperty("User-Agent", "DenOneBetAI/1.0 (Android)");
 
-                // Новый шлюз требует явный Content-Type для тела запроса
                 boolean hasContentType = false;
                 if (headersJson != null && !headersJson.isEmpty()) {
                     try {
@@ -233,8 +229,24 @@ public class MainActivity extends Activity {
                     }
                 }
 
+                String diag = "";
                 if (body != null && !body.isEmpty()
                         && !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)) {
+
+                    String jsonState;
+                    if (isValidJson(body)) {
+                        jsonState = "ok";
+                    } else {
+                        String fixed = repairJson(body);
+                        if (fixed != null && isValidJson(fixed)) {
+                            body = fixed;
+                            jsonState = "починено";
+                        } else {
+                            jsonState = "не удалось починить";
+                        }
+                    }
+                    diag = "JSON: " + jsonState;
+
                     conn.setDoOutput(true);
                     byte[] data = body.getBytes(StandardCharsets.UTF_8);
                     conn.setFixedLengthStreamingMode(data.length);
@@ -251,13 +263,17 @@ public class MainActivity extends Activity {
                 }
                 String text = is == null ? "" : readStream(is);
 
-                // Диагностика: к ответу с ошибкой прикрепляем адрес и начало тела запроса
                 if (code >= 300) {
-                    String bodyStart = (body == null || body.isEmpty())
+                    String start = (body == null || body.isEmpty())
                             ? "пусто"
-                            : body.substring(0, Math.min(150, body.length()));
+                            : body.substring(0, Math.min(120, body.length()));
+                    String tail = (body == null || body.length() <= 120)
+                            ? ""
+                            : body.substring(body.length() - Math.min(180, body.length()));
                     text = text + "\n\n[ДИАГНОСТИКА] " + method + " " + url
-                            + " | тело запроса (начало): " + bodyStart;
+                            + (diag.isEmpty() ? "" : " | " + diag)
+                            + " | начало тела: " + start
+                            + (tail.isEmpty() ? "" : " | конец тела: " + tail);
                 }
 
                 JSONObject out = new JSONObject();
@@ -275,6 +291,64 @@ public class MainActivity extends Activity {
                 }
             } finally {
                 if (conn != null) conn.disconnect();
+            }
+        }
+
+        private boolean isValidJson(String s) {
+            try {
+                new JSONTokener(s).nextValue();
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        // Чинит типовые повреждения JSON: неэкранированные переносы строк
+        // внутри строк, U+2028/2029, лишние кавычки внутри текста промпта
+        private String repairJson(String s) {
+            try {
+                StringBuilder sb = new StringBuilder(s.length() + 64);
+                boolean inStr = false;
+                int n = s.length();
+                for (int i = 0; i < n; i++) {
+                    char c = s.charAt(i);
+                    if (!inStr) {
+                        if (c == '"') { inStr = true; sb.append(c); }
+                        else sb.append(c);
+                        continue;
+                    }
+                    if (c == '\\') {
+                        sb.append(c);
+                        if (i + 1 < n) sb.append(s.charAt(++i));
+                        continue;
+                    }
+                    if (c == '"') {
+                        // кавычка внутри строки: закрывающая, только если дальше структурный символ
+                        int j = i + 1;
+                        while (j < n && Character.isWhitespace(s.charAt(j))) j++;
+                        char nx = j < n ? s.charAt(j) : ' ';
+                        if (nx == ',' || nx == ':' || nx == '}' || nx == ']') {
+                            inStr = false;
+                            sb.append(c);
+                        } else {
+                            sb.append('\\').append('"');
+                        }
+                        continue;
+                    }
+                    if (c == '\n') { sb.append("\\n"); continue; }
+                    if (c == '\r') { continue; }
+                    if (c == '\t') { sb.append("\\t"); continue; }
+                    if (c == '\u2028') { sb.append("\\u2028"); continue; }
+                    if (c == '\u2029') { sb.append("\\u2029"); continue; }
+                    if (c < 0x20) {
+                        sb.append(String.format(java.util.Locale.US, "\\u%04x", (int) c));
+                        continue;
+                    }
+                    sb.append(c);
+                }
+                return sb.toString();
+            } catch (Exception e) {
+                return null;
             }
         }
 
