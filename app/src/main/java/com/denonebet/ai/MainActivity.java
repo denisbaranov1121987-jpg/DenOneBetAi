@@ -29,13 +29,16 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private static final int FILE_CHOOSER_REQUEST = 1001;
 
-    // Перехватчик fetch: все сетевые запросы идут через Java-мост
+    // Перехватчик fetch: сетевые запросы идут через Java-мост,
+    // старый адрес GigaChat автоматически переписывается на новый
     private static final String FETCH_SHIM =
         "(function(){if(window.__dbBridge){return;}window.__dbBridge=true;"
       + "var of=window.fetch.bind(window);"
       + "window.fetch=function(input,init){try{"
       + "var url=(typeof input==='string')?input:((input&&input.url)||'');"
       + "if(!url||url.indexOf('file:')===0||url.indexOf('data:')===0||url.indexOf('blob:')===0){return of(input,init);}"
+      + "url=String(url).split('gigachat.devices.sberbank.ru/api').join('api.giga.chat');"
+      + "url=url.split('gigachat.devices.sberbank.ru').join('api.giga.chat');"
       + "if(!init&&typeof input!=='string'){return of(input,init);}"
       + "var method=(init&&init.method)||'GET';"
       + "var hh=(init&&init.headers)||{};"
@@ -54,7 +57,7 @@ public class MainActivity extends Activity {
       + "}catch(e){return Promise.reject(new Error(String((e&&e.message)||e)));}};"
       + "})();";
 
-    // Восстановление сохранённого состояния (ключ, настройки) до скриптов страницы
+    // Восстановление сохранённого состояния до скриптов страницы
     private static final String STATE_RESTORE =
         "(function(){try{"
       + "var s=window.AndroidBridge.getPersist();"
@@ -130,8 +133,8 @@ public class MainActivity extends Activity {
         }
     }
 
-    // Читаем страницу из assets и вшиваем мост+восстановление сразу после <head> —
-    // так они выполняются ДО первого скрипта самой страницы
+    // Читаем страницу и вшиваем мост + восстановление сразу после <head>,
+    // чтобы они выполнились до первого скрипта самой страницы
     private String loadAndInjectHtml() {
         try {
             InputStream is = getAssets().open("denonebet_ai.html");
@@ -171,6 +174,11 @@ public class MainActivity extends Activity {
         public String httpRequest(String url, String method, String headersJson, String body) {
             HttpURLConnection conn = null;
             try {
+                // Подстраховка: переписываем адрес и здесь, на случай запросов мимо fetch
+                if (url != null) {
+                    url = url.replace("gigachat.devices.sberbank.ru/api", "api.giga.chat");
+                    url = url.replace("gigachat.devices.sberbank.ru", "api.giga.chat");
+                }
                 conn = (HttpURLConnection) new URL(url).openConnection();
 
                 if (conn instanceof javax.net.ssl.HttpsURLConnection) {
@@ -195,6 +203,7 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(20000);
                 conn.setReadTimeout(90000);
                 conn.setRequestMethod(method == null || method.isEmpty() ? "GET" : method);
+                conn.setRequestProperty("User-Agent", "DenOneBetAI/1.0 (Android)");
 
                 if (headersJson != null && !headersJson.isEmpty()) {
                     JSONObject hs = new JSONObject(headersJson);
@@ -202,7 +211,8 @@ public class MainActivity extends Activity {
                     while (it.hasNext()) {
                         String k = it.next();
                         String v = hs.optString(k, "");
-                        if (!v.isEmpty() && !k.equalsIgnoreCase("content-length")) {
+                        if (!v.isEmpty() && !k.equalsIgnoreCase("content-length")
+                                && !k.equalsIgnoreCase("user-agent")) {
                             conn.setRequestProperty(k, v);
                         }
                     }
