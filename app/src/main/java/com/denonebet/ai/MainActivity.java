@@ -205,6 +205,22 @@ public class MainActivity extends Activity {
                 conn.setRequestMethod(method == null || method.isEmpty() ? "GET" : method);
                 conn.setRequestProperty("User-Agent", "DenOneBetAI/1.0 (Android)");
 
+                // Новый шлюз требует явный Content-Type для тела запроса
+                boolean hasContentType = false;
+                if (headersJson != null && !headersJson.isEmpty()) {
+                    try {
+                        JSONObject h0 = new JSONObject(headersJson);
+                        Iterator<String> i0 = h0.keys();
+                        while (i0.hasNext()) {
+                            String k0 = i0.next();
+                            if (k0 != null && k0.equalsIgnoreCase("content-type")) hasContentType = true;
+                        }
+                    } catch (Exception ignored) {}
+                }
+                if (!hasContentType && body != null && !body.isEmpty()) {
+                    conn.setRequestProperty("Content-Type", "application/json");
+                }
+
                 if (headersJson != null && !headersJson.isEmpty()) {
                     JSONObject hs = new JSONObject(headersJson);
                     Iterator<String> it = hs.keys();
@@ -212,7 +228,8 @@ public class MainActivity extends Activity {
                         String k = it.next();
                         String v = hs.optString(k, "");
                         if (!v.isEmpty() && !k.equalsIgnoreCase("content-length")
-                                && !k.equalsIgnoreCase("user-agent")) {
+                                && !k.equalsIgnoreCase("user-agent")
+                                && !k.equalsIgnoreCase("content-type")) {
                             conn.setRequestProperty(k, v);
                         }
                     }
