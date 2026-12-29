@@ -29,7 +29,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private static final int FILE_CHOOSER_REQUEST = 1001;
 
-    // Перехватчик fetch: сетевые запросы идут в Java-мост, внутренние — в браузер
+    // Перехватчик fetch: все сетевые запросы идут через Java-мост
     private static final String FETCH_SHIM =
         "(function(){if(window.__dbBridge){return;}window.__dbBridge=true;"
       + "var of=window.fetch.bind(window);"
@@ -54,7 +54,7 @@ public class MainActivity extends Activity {
       + "}catch(e){return Promise.reject(new Error(String((e&&e.message)||e)));}};"
       + "})();";
 
-    // Восстановление: выполняется ДО скриптов страницы (onPageStarted)
+    // Восстановление сохранённого состояния (ключ, настройки) до скриптов страницы
     private static final String STATE_RESTORE =
         "(function(){try{"
       + "var s=window.AndroidBridge.getPersist();"
@@ -62,7 +62,7 @@ public class MainActivity extends Activity {
       + "for(var k in o){if(Object.prototype.hasOwnProperty.call(o,k)){localStorage.setItem(k,o[k]);}}}"
       + "}catch(e){}})();";
 
-    // Сохранение: выполняется после загрузки страницы (onPageFinished)
+    // Сохранение состояния: интервал + сворачивание/выход
     private static final String STATE_HOOKS =
         "(function(){if(window.__dbSave){return;}window.__dbSaveHook=true;"
       + "window.__dbSave=function(){try{window.AndroidBridge.persistState(JSON.stringify(localStorage));}catch(e){}};"
@@ -95,12 +95,6 @@ public class MainActivity extends Activity {
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
-            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-                view.evaluateJavascript(STATE_RESTORE, null);
-                super.onPageStarted(view, url, favicon);
-            }
-
-            @Override
             public void onPageFinished(WebView view, String url) {
                 view.evaluateJavascript(FETCH_SHIM, null);
                 view.evaluateJavascript(STATE_HOOKS, null);
@@ -128,7 +122,40 @@ public class MainActivity extends Activity {
             }
         });
 
-        webView.loadUrl("file:///android_asset/denonebet_ai.html");
+        String html = loadAndInjectHtml();
+        if (html != null) {
+            webView.loadDataWithBaseURL("file:///android_asset/", html, "text/html", "utf-8", null);
+        } else {
+            webView.loadUrl("file:///android_asset/denonebet_ai.html");
+        }
+    }
+
+    // Читаем страницу из assets и вшиваем мост+восстановление сразу после <head> —
+    // так они выполняются ДО первого скрипта самой страницы
+    private String loadAndInjectHtml() {
+        try {
+            InputStream is = getAssets().open("denonebet_ai.html");
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                bos.write(buf, 0, n);
+            }
+            is.close();
+            String html = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+
+            String inject = "<script>" + FETCH_SHIM + STATE_RESTORE + "</script>";
+            int idx = html.toLowerCase().indexOf("<head>");
+            if (idx >= 0) {
+                int pos = idx + 6;
+                html = html.substring(0, pos) + inject + html.substring(pos);
+            } else {
+                html = inject + html;
+            }
+            return html;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     @Override
