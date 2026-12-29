@@ -35,7 +35,7 @@ public class MainActivity extends Activity {
       + "var of=window.fetch.bind(window);"
       + "window.fetch=function(input,init){try{"
       + "var url=(typeof input==='string')?input:((input&&input.url)||'');"
-      + "if(!url||url.indexOf('file:')===0){return of(input,init);}"
+      + "if(!url||url.indexOf('file:')===0||url.indexOf('data:')===0||url.indexOf('blob:')===0){return of(input,init);}"
       + "if(!init&&typeof input!=='string'){return of(input,init);}"
       + "var method=(init&&init.method)||'GET';"
       + "var hh=(init&&init.headers)||{};"
