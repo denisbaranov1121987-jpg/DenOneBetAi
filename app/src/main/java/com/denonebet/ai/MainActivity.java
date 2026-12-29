@@ -54,16 +54,22 @@ public class MainActivity extends Activity {
       + "}catch(e){return Promise.reject(new Error(String((e&&e.message)||e)));}};"
       + "})();";
 
-    // Долговременная память: дублируем localStorage в SharedPreferences Android
-    private static final String STATE_SYNC =
-        "(function(){"
-      + "try{var s=window.AndroidBridge.getPersist();"
-      + "if(s&&localStorage.length===0){var o=JSON.parse(s);for(var k in o){if(Object.prototype.hasOwnProperty.call(o,k)){localStorage.setItem(k,o[k]);}}}}"
-      + "catch(e){}"
-      + "function save(){try{window.AndroidBridge.persistState(JSON.stringify(localStorage));}catch(e){}}"
-      + "setInterval(save,3000);"
-      + "window.addEventListener('pagehide',save);"
-      + "document.addEventListener('visibilitychange',function(){if(document.hidden){save();}});"
+    // Восстановление: выполняется ДО скриптов страницы (onPageStarted)
+    private static final String STATE_RESTORE =
+        "(function(){try{"
+      + "var s=window.AndroidBridge.getPersist();"
+      + "if(s&&s.length>2){var o=JSON.parse(s);"
+      + "for(var k in o){if(Object.prototype.hasOwnProperty.call(o,k)){localStorage.setItem(k,o[k]);}}}"
+      + "}catch(e){}})();";
+
+    // Сохранение: выполняется после загрузки страницы (onPageFinished)
+    private static final String STATE_HOOKS =
+        "(function(){if(window.__dbSave){return;}window.__dbSaveHook=true;"
+      + "window.__dbSave=function(){try{window.AndroidBridge.persistState(JSON.stringify(localStorage));}catch(e){}};"
+      + "setInterval(window.__dbSave,2000);"
+      + "window.addEventListener('pagehide',window.__dbSave);"
+      + "window.addEventListener('beforeunload',window.__dbSave);"
+      + "document.addEventListener('visibilitychange',function(){if(document.hidden){window.__dbSave();}});"
       + "})();";
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
@@ -89,9 +95,15 @@ public class MainActivity extends Activity {
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                view.evaluateJavascript(STATE_RESTORE, null);
+                super.onPageStarted(view, url, favicon);
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
                 view.evaluateJavascript(FETCH_SHIM, null);
-                view.evaluateJavascript(STATE_SYNC, null);
+                view.evaluateJavascript(STATE_HOOKS, null);
                 super.onPageFinished(view, url);
             }
         });
@@ -117,6 +129,14 @@ public class MainActivity extends Activity {
         });
 
         webView.loadUrl("file:///android_asset/denonebet_ai.html");
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (webView != null) {
+            webView.evaluateJavascript("window.__dbSave&&window.__dbSave();", null);
+        }
     }
 
     private class NativeBridge {
