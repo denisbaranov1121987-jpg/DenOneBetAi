@@ -13,6 +13,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
@@ -212,7 +213,7 @@ public class MainActivity extends Activity {
                     } catch (Exception ignored) {}
                 }
                 if (!hasContentType && body != null && !body.isEmpty()) {
-                    conn.setRequestProperty("Content-Type", "application/json");
+                    conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
                 }
 
                 if (headersJson != null && !headersJson.isEmpty()) {
@@ -233,19 +234,19 @@ public class MainActivity extends Activity {
                 if (body != null && !body.isEmpty()
                         && !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)) {
 
-                    String jsonState;
-                    if (isValidJson(body)) {
-                        jsonState = "ok";
-                    } else {
-                        String fixed = repairJson(body);
-                        if (fixed != null && isValidJson(fixed)) {
-                            body = fixed;
-                            jsonState = "починено";
+                    // Пересобираем JSON строго: снисходительный парсер Android
+                    // пропускает то, что строгий сервер отвергает
+                    String normalized = normalizeJson(body);
+                    if (normalized != null) {
+                        if (!normalized.equals(body)) {
+                            diag = "JSON: пересобран (" + body.length() + " -> " + normalized.length() + " симв.)";
                         } else {
-                            jsonState = "не удалось починить";
+                            diag = "JSON: ok";
                         }
+                        body = normalized;
+                    } else {
+                        diag = "JSON: не разобран";
                     }
-                    diag = "JSON: " + jsonState;
 
                     conn.setDoOutput(true);
                     byte[] data = body.getBytes(StandardCharsets.UTF_8);
@@ -267,13 +268,9 @@ public class MainActivity extends Activity {
                     String start = (body == null || body.isEmpty())
                             ? "пусто"
                             : body.substring(0, Math.min(120, body.length()));
-                    String tail = (body == null || body.length() <= 120)
-                            ? ""
-                            : body.substring(body.length() - Math.min(180, body.length()));
                     text = text + "\n\n[ДИАГНОСТИКА] " + method + " " + url
                             + (diag.isEmpty() ? "" : " | " + diag)
-                            + " | начало тела: " + start
-                            + (tail.isEmpty() ? "" : " | конец тела: " + tail);
+                            + " | начало тела: " + start;
                 }
 
                 JSONObject out = new JSONObject();
@@ -294,59 +291,14 @@ public class MainActivity extends Activity {
             }
         }
 
-        private boolean isValidJson(String s) {
+        // Разбираем тело и сериализуем заново — в строгом JSON без сырых
+        // переносов, одинарных кавычек и прочих вольностей парсера Android
+        private String normalizeJson(String s) {
             try {
-                new JSONTokener(s).nextValue();
-                return true;
-            } catch (Exception e) {
-                return false;
-            }
-        }
-
-        // Чинит типовые повреждения JSON: неэкранированные переносы строк
-        // внутри строк, U+2028/2029, лишние кавычки внутри текста промпта
-        private String repairJson(String s) {
-            try {
-                StringBuilder sb = new StringBuilder(s.length() + 64);
-                boolean inStr = false;
-                int n = s.length();
-                for (int i = 0; i < n; i++) {
-                    char c = s.charAt(i);
-                    if (!inStr) {
-                        if (c == '"') { inStr = true; sb.append(c); }
-                        else sb.append(c);
-                        continue;
-                    }
-                    if (c == '\\') {
-                        sb.append(c);
-                        if (i + 1 < n) sb.append(s.charAt(++i));
-                        continue;
-                    }
-                    if (c == '"') {
-                        // кавычка внутри строки: закрывающая, только если дальше структурный символ
-                        int j = i + 1;
-                        while (j < n && Character.isWhitespace(s.charAt(j))) j++;
-                        char nx = j < n ? s.charAt(j) : ' ';
-                        if (nx == ',' || nx == ':' || nx == '}' || nx == ']') {
-                            inStr = false;
-                            sb.append(c);
-                        } else {
-                            sb.append('\\').append('"');
-                        }
-                        continue;
-                    }
-                    if (c == '\n') { sb.append("\\n"); continue; }
-                    if (c == '\r') { continue; }
-                    if (c == '\t') { sb.append("\\t"); continue; }
-                    if (c == '\u2028') { sb.append("\\u2028"); continue; }
-                    if (c == '\u2029') { sb.append("\\u2029"); continue; }
-                    if (c < 0x20) {
-                        sb.append(String.format(java.util.Locale.US, "\\u%04x", (int) c));
-                        continue;
-                    }
-                    sb.append(c);
-                }
-                return sb.toString();
+                Object parsed = new JSONTokener(s).nextValue();
+                if (parsed instanceof JSONObject) return ((JSONObject) parsed).toString();
+                if (parsed instanceof JSONArray) return ((JSONArray) parsed).toString();
+                return null;
             } catch (Exception e) {
                 return null;
             }
