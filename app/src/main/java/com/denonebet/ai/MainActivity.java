@@ -34,7 +34,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
 
-    private static final String BUILD_TAG = "сборка 30.12.8";
+    private static final String BUILD_TAG = "сборка 30.12.10";
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
@@ -46,8 +46,6 @@ public class MainActivity extends Activity {
       + "window.fetch=function(input,init){try{"
       + "var url=(typeof input==='string')?input:((input&&input.url)||'');"
       + "if(!url||url.indexOf('file:')===0||url.indexOf('data:')===0||url.indexOf('blob:')===0){return of(input,init);}"
-      + "url=String(url).split('gigachat.devices.sberbank.ru/api').join('api.giga.chat');"
-      + "url=url.split('gigachat.devices.sberbank.ru').join('api.giga.chat');"
       + "if(!init&&typeof input!=='string'){return of(input,init);}"
       + "var method=(init&&init.method)||'GET';"
       + "var hh=(init&&init.headers)||{};"
@@ -198,7 +196,6 @@ public class MainActivity extends Activity {
 
     private class NativeBridge {
 
-        // Один HTTP-запрос с заданным телом и Content-Type
         private Resp doOnce(String url, String method, String headersJson,
                             String body, String contentType) throws Exception {
             HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
@@ -276,16 +273,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String httpRequest(String url, String method, String headersJson, String body) {
             try {
-                if (url != null) {
-                    url = url.replace("gigachat.devices.sberbank.ru/api", "api.giga.chat");
-                    url = url.replace("gigachat.devices.sberbank.ru", "api.giga.chat");
-                }
-
                 boolean willSendBody = body != null && !body.isEmpty()
                         && !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method);
-                boolean isGigaApi = url != null && url.contains("api.giga.chat");
+                boolean isGigaApi = url != null
+                        && (url.contains("api.giga.chat") || url.contains("gigachat.devices.sberbank.ru"));
 
-                // Content-Type страницы (для не-giga адресов — oauth и прочих)
                 boolean hasPageCT = false;
                 String pageCT = "";
                 if (headersJson != null && !headersJson.isEmpty()) {
@@ -302,55 +294,73 @@ public class MainActivity extends Activity {
                     } catch (Exception ignored) {}
                 }
 
-                // Готовим тело: для giga — хвост + строгая нормализация
                 String baseBody = body;
                 if (willSendBody && isGigaApi) {
                     String norm = normalizeJson(baseBody);
                     if (norm != null) baseBody = norm;
                 }
 
-                // Лестница вариантов: {тело, Content-Type, подпись}
-                List<String[]> variants = new ArrayList<>();
+                // Два хоста: канонический и шлюз со страницы
+                String canon = url;
+                if (canon != null && canon.contains("api.giga.chat")) {
+                    canon = canon.replace("api.giga.chat/v1", "gigachat.devices.sberbank.ru/api/v1");
+                    canon = canon.replace("api.giga.chat", "gigachat.devices.sberbank.ru");
+                }
+
+                // Лестница: [хост, тело, Content-Type, подпись]
+                List<String[]> attempts = new ArrayList<>();
                 if (willSendBody && isGigaApi) {
-                    variants.add(new String[]{baseBody, "application/json; charset=UTF-8", "как есть"});
+                    String ct = "application/json; charset=UTF-8";
                     String flat = flattenContent(baseBody);
-                    if (flat != null && !flat.equals(baseBody)) {
-                        variants.add(new String[]{flat, "application/json; charset=UTF-8", "content строкой"});
+                    boolean hasFlat = flat != null && !flat.equals(baseBody);
+
+                    attempts.add(new String[]{canon, baseBody, ct, "канон, как есть"});
+                    attempts.add(new String[]{canon, asciiEscape(baseBody), ct, "канон, ASCII"});
+                    if (hasFlat) {
+                        attempts.add(new String[]{canon, flat, ct, "канон, content строкой"});
                     }
-                    variants.add(new String[]{baseBody, "application/json", "без charset"});
+                    if (!canon.equals(url)) {
+                        attempts.add(new String[]{url, baseBody, ct, "шлюз, как есть"});
+                        attempts.add(new String[]{url, asciiEscape(baseBody), ct, "шлюз, ASCII"});
+                        if (hasFlat) {
+                            attempts.add(new String[]{url, flat, ct, "шлюз, content строкой"});
+                        }
+                    }
                 } else {
                     String ct = willSendBody
                             ? (hasPageCT && !pageCT.isEmpty() ? pageCT : null)
                             : null;
-                    variants.add(new String[]{body, ct, "как есть"});
+                    attempts.add(new String[]{url, body, ct, "как есть"});
                 }
 
                 Resp last = null;
                 StringBuilder attemptLog = new StringBuilder();
-                for (int i = 0; i < variants.size(); i++) {
-                    String[] v = variants.get(i);
+                for (int i = 0; i < attempts.size(); i++) {
+                    String[] v = attempts.get(i);
                     try {
-                        last = doOnce(url, method, headersJson, v[0], v[1]);
-                        attemptLog.append("Попытка ").append(i + 1).append(" (").append(v[2])
-                                .append("): код ").append(last.code).append("\n");
+                        last = doOnce(v[0], method, headersJson, v[1], v[2]);
+                        attemptLog.append("Попытка ").append(i + 1).append(" (").append(v[3])
+                                .append("): ").append(v[0])
+                                .append(" -> код ").append(last.code)
+                                .append(" | ответ: ").append(shorten(last.text, 300)).append("\n");
                         if (last.code < 300) {
-                            if (i > 0 || variants.size() > 1) {
-                                writeDiagFile(BUILD_TAG + "\n" + method + " " + url
-                                        + "\nУСПЕХ на попытке: " + v[2] + "\n" + attemptLog);
-                            }
+                            writeDiagFile(BUILD_TAG + "\nУСПЕХ на попытке: " + v[3]
+                                    + "\nАдрес: " + v[0]
+                                    + "\nТело (отправлено):\n" + shorten(v[1], 4000)
+                                    + "\n" + attemptLog);
                             JSONObject out = new JSONObject();
                             out.put("status", last.code);
                             out.put("body", last.text);
                             return out.toString();
                         }
                     } catch (Exception e) {
-                        attemptLog.append("Попытка ").append(i + 1).append(" (").append(v[2])
-                                .append("): исключение ").append(e.getMessage()).append("\n");
+                        attemptLog.append("Попытка ").append(i + 1).append(" (").append(v[3])
+                                .append("): ").append(v[0])
+                                .append(" -> исключение ").append(e.getMessage()).append("\n");
                         last = null;
                     }
                 }
 
-                // Все попытки неуспешны: лог в файл + краткая плашка
                 StringBuilder fileText = new StringBuilder();
                 fileText.append(BUILD_TAG).append("\n").append(method).append(" ").append(url).append("\n");
                 fileText.append("Заголовки запроса:\n");
@@ -367,13 +377,8 @@ public class MainActivity extends Activity {
                         }
                     } catch (Exception ignored) {}
                 }
-                if (baseBody != null) {
-                    fileText.append("Тело запроса (полное):\n").append(baseBody).append("\n");
-                }
+                fileText.append("Тело (исходное):\n").append(body == null ? "пусто" : body).append("\n");
                 fileText.append(attemptLog);
-                if (last != null) {
-                    fileText.append("Ответ последней попытки (код ").append(last.code).append("):\n").append(last.text).append("\n");
-                }
                 writeDiagFile(fileText.toString());
 
                 String pill = "[ДИАГНОСТИКА " + BUILD_TAG + "] "
@@ -390,8 +395,25 @@ public class MainActivity extends Activity {
             }
         }
 
-        // GigaChat ждёт content строкой, а не массивом частей (стиль OpenAI).
-        // Разворачиваем текстовые части в строку; запросы с картинками не трогаем
+        private String asciiEscape(String s) {
+            if (s == null) return null;
+            StringBuilder sb = new StringBuilder(s.length() + 32);
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                if (c < 0x80) {
+                    sb.append(c);
+                } else {
+                    sb.append(String.format(Locale.US, "\\u%04x", (int) c));
+                }
+            }
+            return sb.toString();
+        }
+
+        private String shorten(String s, int max) {
+            if (s == null) return "";
+            return s.length() <= max ? s : s.substring(0, max) + "...(обрезано)";
+        }
+
         private String flattenContent(String s) {
             try {
                 Object o = new JSONTokener(s).nextValue();
