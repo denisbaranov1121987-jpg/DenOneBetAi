@@ -26,13 +26,15 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
 
-    private static final String BUILD_TAG = "сборка 30.12.7";
+    private static final String BUILD_TAG = "сборка 30.12.8";
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
@@ -173,7 +175,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    // Полный лог ошибки — в файл, чтобы плашка больше ничего не обрезала
     private void writeDiagFile(String text) {
         try {
             File dir = getExternalFilesDir(null);
@@ -193,185 +194,241 @@ public class MainActivity extends Activity {
         return v.substring(0, 8) + "...(" + v.length() + " симв.)";
     }
 
+    private static class Resp { int code; String text; }
+
     private class NativeBridge {
+
+        // Один HTTP-запрос с заданным телом и Content-Type
+        private Resp doOnce(String url, String method, String headersJson,
+                            String body, String contentType) throws Exception {
+            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+
+            if (conn instanceof javax.net.ssl.HttpsURLConnection) {
+                javax.net.ssl.HttpsURLConnection https = (javax.net.ssl.HttpsURLConnection) conn;
+                try {
+                    javax.net.ssl.TrustManager[] tm = new javax.net.ssl.TrustManager[]{
+                        new javax.net.ssl.X509TrustManager() {
+                            public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
+                            public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
+                            public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                                return new java.security.cert.X509Certificate[0];
+                            }
+                        }
+                    };
+                    javax.net.ssl.SSLContext sc = javax.net.ssl.SSLContext.getInstance("TLS");
+                    sc.init(null, tm, new java.security.SecureRandom());
+                    https.setSSLSocketFactory(sc.getSocketFactory());
+                    https.setHostnameVerifier((hostname, session) -> true);
+                } catch (Exception ignored) {}
+            }
+
+            conn.setConnectTimeout(20000);
+            conn.setReadTimeout(90000);
+            conn.setRequestMethod(method == null || method.isEmpty() ? "GET" : method);
+            conn.setRequestProperty("User-Agent", "DenOneBetAI/1.0 (Android)");
+
+            if (contentType != null && !contentType.isEmpty()) {
+                conn.setRequestProperty("Content-Type", contentType);
+            }
+
+            if (headersJson != null && !headersJson.isEmpty()) {
+                JSONObject hs = new JSONObject(headersJson);
+                Iterator<String> it = hs.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    String v = hs.optString(k, "");
+                    if (v.isEmpty()) continue;
+                    if (k.equalsIgnoreCase("content-length")) continue;
+                    if (k.equalsIgnoreCase("user-agent")) continue;
+                    if (k.equalsIgnoreCase("host")) continue;
+                    if (k.equalsIgnoreCase("content-type")) continue;
+                    if (k.equalsIgnoreCase("x-db-jsoncheck")) continue;
+                    conn.setRequestProperty(k, v);
+                }
+            }
+
+            boolean willSendBody = body != null && !body.isEmpty()
+                    && !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method);
+            if (willSendBody) {
+                conn.setDoOutput(true);
+                byte[] data = body.getBytes(StandardCharsets.UTF_8);
+                conn.setFixedLengthStreamingMode(data.length);
+                OutputStream os = conn.getOutputStream();
+                os.write(data);
+                os.flush();
+                os.close();
+            }
+
+            int code = conn.getResponseCode();
+            InputStream is = null;
+            try { is = conn.getInputStream(); } catch (Exception ignored) {
+                is = conn.getErrorStream();
+            }
+            String text = is == null ? "" : readStream(is);
+            conn.disconnect();
+
+            Resp r = new Resp();
+            r.code = code;
+            r.text = text;
+            return r;
+        }
+
         @JavascriptInterface
         public String httpRequest(String url, String method, String headersJson, String body) {
-            HttpURLConnection conn = null;
             try {
                 if (url != null) {
                     url = url.replace("gigachat.devices.sberbank.ru/api", "api.giga.chat");
                     url = url.replace("gigachat.devices.sberbank.ru", "api.giga.chat");
                 }
-                conn = (HttpURLConnection) new URL(url).openConnection();
-
-                if (conn instanceof javax.net.ssl.HttpsURLConnection) {
-                    javax.net.ssl.HttpsURLConnection https = (javax.net.ssl.HttpsURLConnection) conn;
-                    try {
-                        javax.net.ssl.TrustManager[] tm = new javax.net.ssl.TrustManager[]{
-                            new javax.net.ssl.X509TrustManager() {
-                                public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
-                                public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
-                                public java.security.cert.X509Certificate[] getAcceptedIssuers() {
-                                    return new java.security.cert.X509Certificate[0];
-                                }
-                            }
-                        };
-                        javax.net.ssl.SSLContext sc = javax.net.ssl.SSLContext.getInstance("TLS");
-                        sc.init(null, tm, new java.security.SecureRandom());
-                        https.setSSLSocketFactory(sc.getSocketFactory());
-                        https.setHostnameVerifier((hostname, session) -> true);
-                    } catch (Exception ignored) {}
-                }
-
-                conn.setConnectTimeout(20000);
-                conn.setReadTimeout(90000);
-                conn.setRequestMethod(method == null || method.isEmpty() ? "GET" : method);
-                conn.setRequestProperty("User-Agent", "DenOneBetAI/1.0 (Android)");
 
                 boolean willSendBody = body != null && !body.isEmpty()
                         && !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method);
-
                 boolean isGigaApi = url != null && url.contains("api.giga.chat");
-                boolean hasContentType = false;
-                String pageContentType = "";
+
+                // Content-Type страницы (для не-giga адресов — oauth и прочих)
+                boolean hasPageCT = false;
+                String pageCT = "";
                 if (headersJson != null && !headersJson.isEmpty()) {
                     try {
                         JSONObject h0 = new JSONObject(headersJson);
                         Iterator<String> i0 = h0.keys();
                         while (i0.hasNext()) {
                             String k0 = i0.next();
-                            if (k0 == null) continue;
-                            if (k0.equalsIgnoreCase("content-type")) {
-                                hasContentType = true;
-                                pageContentType = h0.optString(k0, "");
+                            if (k0 != null && k0.equalsIgnoreCase("content-type")) {
+                                hasPageCT = true;
+                                pageCT = h0.optString(k0, "");
                             }
                         }
                     } catch (Exception ignored) {}
                 }
+
+                // Готовим тело: для giga — хвост + строгая нормализация
+                String baseBody = body;
                 if (willSendBody && isGigaApi) {
-                    conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-                } else if (willSendBody && hasContentType) {
-                    conn.setRequestProperty("Content-Type", pageContentType);
+                    String norm = normalizeJson(baseBody);
+                    if (norm != null) baseBody = norm;
                 }
 
+                // Лестница вариантов: {тело, Content-Type, подпись}
+                List<String[]> variants = new ArrayList<>();
+                if (willSendBody && isGigaApi) {
+                    variants.add(new String[]{baseBody, "application/json; charset=UTF-8", "как есть"});
+                    String flat = flattenContent(baseBody);
+                    if (flat != null && !flat.equals(baseBody)) {
+                        variants.add(new String[]{flat, "application/json; charset=UTF-8", "content строкой"});
+                    }
+                    variants.add(new String[]{baseBody, "application/json", "без charset"});
+                } else {
+                    String ct = willSendBody
+                            ? (hasPageCT && !pageCT.isEmpty() ? pageCT : null)
+                            : null;
+                    variants.add(new String[]{body, ct, "как есть"});
+                }
+
+                Resp last = null;
+                StringBuilder attemptLog = new StringBuilder();
+                for (int i = 0; i < variants.size(); i++) {
+                    String[] v = variants.get(i);
+                    try {
+                        last = doOnce(url, method, headersJson, v[0], v[1]);
+                        attemptLog.append("Попытка ").append(i + 1).append(" (").append(v[2])
+                                .append("): код ").append(last.code).append("\n");
+                        if (last.code < 300) {
+                            if (i > 0 || variants.size() > 1) {
+                                writeDiagFile(BUILD_TAG + "\n" + method + " " + url
+                                        + "\nУСПЕХ на попытке: " + v[2] + "\n" + attemptLog);
+                            }
+                            JSONObject out = new JSONObject();
+                            out.put("status", last.code);
+                            out.put("body", last.text);
+                            return out.toString();
+                        }
+                    } catch (Exception e) {
+                        attemptLog.append("Попытка ").append(i + 1).append(" (").append(v[2])
+                                .append("): исключение ").append(e.getMessage()).append("\n");
+                        last = null;
+                    }
+                }
+
+                // Все попытки неуспешны: лог в файл + краткая плашка
+                StringBuilder fileText = new StringBuilder();
+                fileText.append(BUILD_TAG).append("\n").append(method).append(" ").append(url).append("\n");
+                fileText.append("Заголовки запроса:\n");
                 if (headersJson != null && !headersJson.isEmpty()) {
-                    JSONObject hs = new JSONObject(headersJson);
-                    Iterator<String> it = hs.keys();
-                    while (it.hasNext()) {
-                        String k = it.next();
-                        String v = hs.optString(k, "");
-                        if (v.isEmpty()) continue;
-                        if (k.equalsIgnoreCase("content-length")) continue;
-                        if (k.equalsIgnoreCase("user-agent")) continue;
-                        if (k.equalsIgnoreCase("host")) continue;
-                        if (k.equalsIgnoreCase("content-type")) continue;
-                        if (k.equalsIgnoreCase("x-db-jsoncheck")) continue;
-                        conn.setRequestProperty(k, v);
-                    }
-                }
-
-                String diag = BUILD_TAG
-                        + " | Content-Type: " + (willSendBody
-                            ? (isGigaApi ? "application/json (принудительно)"
-                                : (hasContentType && !pageContentType.isEmpty() ? pageContentType + " (от страницы)" : "не задан"))
-                            : "нет тела");
-
-                if (willSendBody) {
-                    if (isGigaApi) {
-                        StringBuilder tailNote = new StringBuilder();
-                        String cut = trimJsonTail(body, tailNote);
-                        if (cut != null && !cut.equals(body)) {
-                            body = cut;
-                            diag += " | " + tailNote;
+                    try {
+                        JSONObject hs = new JSONObject(headersJson);
+                        Iterator<String> it = hs.keys();
+                        while (it.hasNext()) {
+                            String k = it.next();
+                            String v = hs.optString(k, "");
+                            if (k == null) continue;
+                            if (k.equalsIgnoreCase("authorization")) v = maskAuth(v);
+                            fileText.append("  ").append(k).append(": ").append(v).append("\n");
                         }
-
-                        String normalized = normalizeJson(body);
-                        if (normalized != null) {
-                            if (!normalized.equals(body)) {
-                                diag += " | JSON: пересобран (" + body.length() + " -> " + normalized.length() + " симв.)";
-                            } else {
-                                diag += " | JSON: ok (байт-в-байт)";
-                            }
-                            body = normalized;
-                        } else {
-                            // Вторая попытка: экранирование переносов и лишних кавычек
-                            String repaired = escapeRepair(body);
-                            String normalized2 = repaired == null ? null : normalizeJson(repaired);
-                            if (normalized2 != null) {
-                                body = normalized2;
-                                diag += " | JSON: починен экранированием -> " + body.length() + " симв.";
-                            } else {
-                                diag += " | JSON: не разобран, отправлен как есть";
-                            }
-                        }
-                    }
+                    } catch (Exception ignored) {}
                 }
-
-                if (willSendBody) {
-                    conn.setDoOutput(true);
-                    byte[] data = body.getBytes(StandardCharsets.UTF_8);
-                    conn.setFixedLengthStreamingMode(data.length);
-                    OutputStream os = conn.getOutputStream();
-                    os.write(data);
-                    os.flush();
-                    os.close();
+                if (baseBody != null) {
+                    fileText.append("Тело запроса (полное):\n").append(baseBody).append("\n");
                 }
-
-                int code = conn.getResponseCode();
-                InputStream is = null;
-                try { is = conn.getInputStream(); } catch (Exception ignored) {
-                    is = conn.getErrorStream();
+                fileText.append(attemptLog);
+                if (last != null) {
+                    fileText.append("Ответ последней попытки (код ").append(last.code).append("):\n").append(last.text).append("\n");
                 }
-                String text = is == null ? "" : readStream(is);
+                writeDiagFile(fileText.toString());
 
-                if (code >= 300) {
-                    StringBuilder fileText = new StringBuilder();
-                    fileText.append(BUILD_TAG).append("\n").append(method).append(" ").append(url).append("\n");
-                    fileText.append(diag).append("\n");
-                    fileText.append("Заголовки запроса:\n");
-                    if (headersJson != null && !headersJson.isEmpty()) {
-                        try {
-                            JSONObject hs = new JSONObject(headersJson);
-                            Iterator<String> it = hs.keys();
-                            while (it.hasNext()) {
-                                String k = it.next();
-                                String v = hs.optString(k, "");
-                                if (k == null) continue;
-                                if (k.equalsIgnoreCase("authorization")) {
-                                    v = maskAuth(v);
-                                }
-                                fileText.append("  ").append(k).append(": ").append(v).append("\n");
-                            }
-                        } catch (Exception ignored) {}
-                    }
-                    fileText.append("Тело запроса (полное):\n").append(body == null ? "пусто" : body).append("\n");
-                    fileText.append("Ответ сервера (код ").append(code).append("):\n").append(text).append("\n");
-                    writeDiagFile(fileText.toString());
-
-                    String pillDump = (body == null || body.isEmpty())
-                            ? "пусто"
-                            : body.substring(0, Math.min(150, body.length()));
-                    text = text + "\n\n[ДИАГНОСТИКА " + BUILD_TAG + "] " + diag
-                            + "\nНачало тела: " + pillDump
-                            + "\nПОЛНЫЙ ЛОГ В ФАЙЛЕ: Android/data/com.denonebet.ai/files/db_diag.txt";
+                String pill = "[ДИАГНОСТИКА " + BUILD_TAG + "] "
+                        + "попробовано: " + attemptLog.toString().replace("\n", "; ")
+                        + "\nПОЛНЫЙ ЛОГ В ФАЙЛЕ: Android/data/com.denonebet.ai/files/db_diag.txt";
+                if (last != null) {
+                    pill = last.text + "\n\n" + pill;
                 }
-
-                JSONObject out = new JSONObject();
-                out.put("status", code);
-                out.put("body", text);
-                return out.toString();
+                return "{\"error\":" + JSONObject.quote(pill) + "}";
             } catch (Exception e) {
-                try {
-                    JSONObject out = new JSONObject();
-                    String msg = e.getMessage() == null ? "network error" : e.getMessage();
-                    writeDiagFile(BUILD_TAG + "\nИСКЛЮЧЕНИЕ: " + msg + "\nадрес: " + url + "\n");
-                    out.put("error", msg + " [" + BUILD_TAG + "]");
-                    return out.toString();
-                } catch (Exception ignored) {
-                    return "{\"error\":\"network error\"}";
+                String msg = e.getMessage() == null ? "network error" : e.getMessage();
+                writeDiagFile(BUILD_TAG + "\nИСКЛЮЧЕНИЕ: " + msg + "\nадрес: " + url + "\n");
+                return "{\"error\":" + JSONObject.quote(msg + " [" + BUILD_TAG + "]") + "}";
+            }
+        }
+
+        // GigaChat ждёт content строкой, а не массивом частей (стиль OpenAI).
+        // Разворачиваем текстовые части в строку; запросы с картинками не трогаем
+        private String flattenContent(String s) {
+            try {
+                Object o = new JSONTokener(s).nextValue();
+                if (!(o instanceof JSONObject)) return null;
+                JSONObject root = (JSONObject) o;
+                Object msgsObj = root.opt("messages");
+                if (!(msgsObj instanceof JSONArray)) return null;
+                JSONArray msgs = (JSONArray) msgsObj;
+                boolean changed = false;
+                for (int i = 0; i < msgs.length(); i++) {
+                    Object mObj = msgs.opt(i);
+                    if (!(mObj instanceof JSONObject)) continue;
+                    JSONObject m = (JSONObject) mObj;
+                    Object cObj = m.opt("content");
+                    if (!(cObj instanceof JSONArray)) continue;
+                    JSONArray parts = (JSONArray) cObj;
+                    StringBuilder sbText = new StringBuilder();
+                    boolean hasImage = false;
+                    for (int j = 0; j < parts.length(); j++) {
+                        Object p = parts.opt(j);
+                        if (p instanceof JSONObject) {
+                            JSONObject pj = (JSONObject) p;
+                            if ("text".equalsIgnoreCase(pj.optString("type"))) {
+                                if (sbText.length() > 0) sbText.append("\n");
+                                sbText.append(pj.optString("text", ""));
+                            } else {
+                                hasImage = true;
+                            }
+                        }
+                    }
+                    if (hasImage) return null;
+                    m.put("content", sbText.toString());
+                    changed = true;
                 }
-            } finally {
-                if (conn != null) conn.disconnect();
+                return changed ? root.toString() : null;
+            } catch (Exception e) {
+                return null;
             }
         }
 
@@ -381,89 +438,6 @@ public class MainActivity extends Activity {
                 if (parsed instanceof JSONObject) return ((JSONObject) parsed).toString();
                 if (parsed instanceof JSONArray) return ((JSONArray) parsed).toString();
                 return null;
-            } catch (Exception e) {
-                return null;
-            }
-        }
-
-        private String trimJsonTail(String s, StringBuilder note) {
-            if (s == null || s.isEmpty()) return s;
-            char c0 = s.charAt(0);
-            if (c0 != '{' && c0 != '[') return s;
-            int depth = 0;
-            boolean inStr = false;
-            for (int i = 0; i < s.length(); i++) {
-                char c = s.charAt(i);
-                if (inStr) {
-                    if (c == '\\') { i++; continue; }
-                    if (c == '"') inStr = false;
-                    continue;
-                }
-                if (c == '"') { inStr = true; continue; }
-                if (c == '{' || c == '[') depth++;
-                else if (c == '}' || c == ']') {
-                    depth--;
-                    if (depth == 0) {
-                        String jsonPart = s.substring(0, i + 1);
-                        String tail = s.substring(i + 1);
-                        boolean blank = true;
-                        for (int j = 0; j < tail.length(); j++) {
-                            if (!Character.isWhitespace(tail.charAt(j))) { blank = false; break; }
-                        }
-                        if (!blank) {
-                            note.setLength(0);
-                            String shown = tail.length() > 100 ? tail.substring(0, 100) : tail;
-                            note.append("JSON: отрезан хвост (").append(tail.length()).append(" симв.): ").append(shown);
-                        }
-                        return jsonPart;
-                    }
-                }
-            }
-            return s;
-        }
-
-        // Экранирует переносы, табы и внутренние кавычки в повреждённом JSON
-        private String escapeRepair(String s) {
-            try {
-                StringBuilder sb = new StringBuilder(s.length() + 64);
-                boolean inStr = false;
-                int n = s.length();
-                for (int i = 0; i < n; i++) {
-                    char c = s.charAt(i);
-                    if (!inStr) {
-                        if (c == '"') { inStr = true; }
-                        sb.append(c);
-                        continue;
-                    }
-                    if (c == '\\') {
-                        sb.append(c);
-                        if (i + 1 < n) sb.append(s.charAt(++i));
-                        continue;
-                    }
-                    if (c == '"') {
-                        int j = i + 1;
-                        while (j < n && Character.isWhitespace(s.charAt(j))) j++;
-                        char nx = j < n ? s.charAt(j) : ' ';
-                        if (nx == ',' || nx == ':' || nx == '}' || nx == ']') {
-                            inStr = false;
-                            sb.append(c);
-                        } else {
-                            sb.append('\\').append('"');
-                        }
-                        continue;
-                    }
-                    if (c == '\n') { sb.append("\\n"); continue; }
-                    if (c == '\r') { continue; }
-                    if (c == '\t') { sb.append("\\t"); continue; }
-                    if (c == '\u2028') { sb.append("\\u2028"); continue; }
-                    if (c == '\u2029') { sb.append("\\u2029"); continue; }
-                    if (c < 0x20) {
-                        sb.append(String.format(Locale.US, "\\u%04x", (int) c));
-                        continue;
-                    }
-                    sb.append(c);
-                }
-                return sb.toString();
             } catch (Exception e) {
                 return null;
             }
