@@ -34,7 +34,15 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
 
-    private static final String BUILD_TAG = "сборка 30.12.10";
+    private static final String BUILD_TAG = "сборка 30.12.11";
+
+    // Коды, при которых шлём повтор (серверная сторона, а не наша ошибка)
+    private static final boolean isServerHiccup(int code) {
+        return code == 502 || code == 503 || code == 504;
+    }
+    // Пауза между повторами и их количество
+    private static final long RETRY_PAUSE_MS = 15000;
+    private static final int RETRY_COUNT = 3;
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
@@ -300,14 +308,12 @@ public class MainActivity extends Activity {
                     if (norm != null) baseBody = norm;
                 }
 
-                // Два хоста: канонический и шлюз со страницы
                 String canon = url;
                 if (canon != null && canon.contains("api.giga.chat")) {
                     canon = canon.replace("api.giga.chat/v1", "gigachat.devices.sberbank.ru/api/v1");
                     canon = canon.replace("api.giga.chat", "gigachat.devices.sberbank.ru");
                 }
 
-                // Лестница: [хост, тело, Content-Type, подпись]
                 List<String[]> attempts = new ArrayList<>();
                 if (willSendBody && isGigaApi) {
                     String ct = "application/json; charset=UTF-8";
@@ -337,27 +343,41 @@ public class MainActivity extends Activity {
                 StringBuilder attemptLog = new StringBuilder();
                 for (int i = 0; i < attempts.size(); i++) {
                     String[] v = attempts.get(i);
-                    try {
-                        last = doOnce(v[0], method, headersJson, v[1], v[2]);
-                        attemptLog.append("Попытка ").append(i + 1).append(" (").append(v[3])
-                                .append("): ").append(v[0])
-                                .append(" -> код ").append(last.code)
-                                .append(" | ответ: ").append(shorten(last.text, 300)).append("\n");
-                        if (last.code < 300) {
-                            writeDiagFile(BUILD_TAG + "\nУСПЕХ на попытке: " + v[3]
-                                    + "\nАдрес: " + v[0]
-                                    + "\nТело (отправлено):\n" + shorten(v[1], 4000)
-                                    + "\n" + attemptLog);
-                            JSONObject out = new JSONObject();
-                            out.put("status", last.code);
-                            out.put("body", last.text);
-                            return out.toString();
+                    for (int tryNo = 1; tryNo <= RETRY_COUNT; tryNo++) {
+                        try {
+                            last = doOnce(v[0], method, headersJson, v[1], v[2]);
+                            attemptLog.append("Попытка ").append(i + 1).append(".").append(tryNo)
+                                    .append(" (").append(v[3]).append("): ").append(v[0])
+                                    .append(" -> код ").append(last.code)
+                                    .append(" | ответ: ").append(shorten(last.text, 300)).append("\n");
+                            if (last.code < 300) {
+                                writeDiagFile(BUILD_TAG + "\nУСПЕХ на попытке: " + v[3]
+                                        + "\nАдрес: " + v[0]
+                                        + "\nТело (отправлено):\n" + shorten(v[1], 4000)
+                                        + "\n" + attemptLog);
+                                JSONObject out = new JSONObject();
+                                out.put("status", last.code);
+                                out.put("body", last.text);
+                                return out.toString();
+                            }
+                            // Серверная авария — ждём и шлём ещё раз
+                            if (isServerHiccup(last.code) && tryNo < RETRY_COUNT) {
+                                attemptLog.append("  сервер 5xx, пауза ")
+                                        .append(RETRY_PAUSE_MS / 1000).append(" с...\n");
+                                Thread.sleep(RETRY_PAUSE_MS);
+                                continue;
+                            }
+                            // Наша ошибка (400/401/404 и т.п.) — пробуем следующий вариант
+                            break;
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        } catch (Exception e) {
+                            attemptLog.append("Попытка ").append(i + 1).append(".").append(tryNo)
+                                    .append(" (").append(v[3]).append("): ").append(v[0])
+                                    .append(" -> исключение ").append(e.getMessage()).append("\n");
+                            last = null;
                         }
-                    } catch (Exception e) {
-                        attemptLog.append("Попытка ").append(i + 1).append(" (").append(v[3])
-                                .append("): ").append(v[0])
-                                .append(" -> исключение ").append(e.getMessage()).append("\n");
-                        last = null;
                     }
                 }
 
