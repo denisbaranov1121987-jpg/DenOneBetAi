@@ -27,7 +27,7 @@ import java.util.Iterator;
 
 public class MainActivity extends Activity {
 
-    private static final String BUILD_TAG = "сборка 30.12.4";
+    private static final String BUILD_TAG = "сборка 30.12.5";
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
@@ -53,6 +53,9 @@ public class MainActivity extends Activity {
       + "if(typeof Blob!=='undefined'&&body instanceof Blob){return of(input,init);}"
       + "if(typeof body==='object'){try{body=JSON.stringify(body);}catch(e){body=String(body);}}"
       + "else{body=String(body);}}"
+      + "var jsCheck='na';"
+      + "if(body&&method!=='GET'){try{JSON.parse(body);jsCheck='строгий-ok';}catch(e){jsCheck='строгий-сломан: '+String(e.message||e).slice(0,80);}}"
+      + "headers['X-DB-JsonCheck']=jsCheck;"
       + "var raw=window.AndroidBridge.httpRequest(url,method,JSON.stringify(headers),(body==null?'':body));"
       + "var r=JSON.parse(raw);"
       + "if(r.error){return Promise.reject(new Error(r.error));}"
@@ -203,20 +206,26 @@ public class MainActivity extends Activity {
                 conn.setRequestMethod(method == null || method.isEmpty() ? "GET" : method);
                 conn.setRequestProperty("User-Agent", "DenOneBetAI/1.0 (Android)");
 
-                // Если страница прислала свой Content-Type — он будет отправлен
-                // (см. цикл ниже). Если нет — ставим стандартный JSON.
-                boolean hasContentType = false;
+                String jsCheck = "";
                 if (headersJson != null && !headersJson.isEmpty()) {
                     try {
                         JSONObject h0 = new JSONObject(headersJson);
                         Iterator<String> i0 = h0.keys();
                         while (i0.hasNext()) {
                             String k0 = i0.next();
-                            if (k0 != null && k0.equalsIgnoreCase("content-type")) hasContentType = true;
+                            if (k0 != null && k0.equalsIgnoreCase("x-db-jsoncheck")) {
+                                jsCheck = h0.optString(k0, "");
+                            }
                         }
                     } catch (Exception ignored) {}
                 }
-                if (!hasContentType && body != null && !body.isEmpty()) {
+
+                boolean willSendBody = body != null && !body.isEmpty()
+                        && !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method);
+
+                // Для любого запроса с телом Content-Type задаём принудительно.
+                // Метка от страницы (даже text/plain) больше не должна проходить.
+                if (willSendBody) {
                     conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
                 }
 
@@ -227,20 +236,20 @@ public class MainActivity extends Activity {
                         String k = it.next();
                         String v = hs.optString(k, "");
                         if (v.isEmpty()) continue;
-                        // content-length считает Java, user-agent уже задан выше.
-                        // ВАЖНО: content-type теперь пересылается, а не выбрасывается —
-                        // именно его потеря давала «invalid JSON syntax»
                         if (k.equalsIgnoreCase("content-length")) continue;
                         if (k.equalsIgnoreCase("user-agent")) continue;
                         if (k.equalsIgnoreCase("host")) continue;
+                        if (k.equalsIgnoreCase("content-type")) continue;
                         if (k.equalsIgnoreCase("x-db-jsoncheck")) continue;
                         conn.setRequestProperty(k, v);
                     }
                 }
 
-                String diag = BUILD_TAG;
-                if (body != null && !body.isEmpty()
-                        && !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)) {
+                String diag = BUILD_TAG
+                        + (jsCheck.isEmpty() ? "" : " | " + jsCheck)
+                        + (willSendBody ? " | Content-Type: application/json (принудительно)" : "");
+
+                if (willSendBody) {
 
                     StringBuilder tailNote = new StringBuilder();
                     String cut = trimJsonTail(body, tailNote);
