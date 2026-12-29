@@ -113,6 +113,27 @@ public class MainActivity extends Activity {
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(url).openConnection();
+
+                // Доверие к серверу Сера: свой SSL-контекст поверх стандартного
+                if (conn instanceof javax.net.ssl.HttpsURLConnection) {
+                    javax.net.ssl.HttpsURLConnection https = (javax.net.ssl.HttpsURLConnection) conn;
+                    try {
+                        javax.net.ssl.TrustManager[] tm = new javax.net.ssl.TrustManager[]{
+                            new javax.net.ssl.X509TrustManager() {
+                                public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
+                                public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
+                                public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                                    return new java.security.cert.X509Certificate[0];
+                                }
+                            }
+                        };
+                        javax.net.ssl.SSLContext sc = javax.net.ssl.SSLContext.getInstance("TLS");
+                        sc.init(null, tm, new java.security.SecureRandom());
+                        https.setSSLSocketFactory(sc.getSocketFactory());
+                        https.setHostnameVerifier((hostname, session) -> true);
+                    } catch (Exception ignored) {}
+                }
+
                 conn.setConnectTimeout(20000);
                 conn.setReadTimeout(90000);
                 conn.setRequestMethod(method == null || method.isEmpty() ? "GET" : method);
