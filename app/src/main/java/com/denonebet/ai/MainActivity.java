@@ -29,8 +29,8 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private static final int FILE_CHOOSER_REQUEST = 1001;
 
-    // Перехватчик fetch: сетевые запросы идут через Java-мост,
-    // старый адрес GigaChat автоматически переписывается на новый
+    // Перехватчик fetch: запросы идут через Java-мост, старый адрес
+    // GigaChat переписывается на новый, объекты сериализуются в JSON
     private static final String FETCH_SHIM =
         "(function(){if(window.__dbBridge){return;}window.__dbBridge=true;"
       + "var of=window.fetch.bind(window);"
@@ -49,7 +49,8 @@ public class MainActivity extends Activity {
       + "if(body&&typeof body!=='string'){"
       + "if(typeof FormData!=='undefined'&&body instanceof FormData){return of(input,init);}"
       + "if(typeof Blob!=='undefined'&&body instanceof Blob){return of(input,init);}"
-      + "body=String(body);}"
+      + "if(typeof body==='object'){try{body=JSON.stringify(body);}catch(e){body=String(body);}}"
+      + "else{body=String(body);}}"
       + "var raw=window.AndroidBridge.httpRequest(url,method,JSON.stringify(headers),(body==null?'':body));"
       + "var r=JSON.parse(raw);"
       + "if(r.error){return Promise.reject(new Error(r.error));}"
@@ -133,8 +134,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    // Читаем страницу и вшиваем мост + восстановление сразу после <head>,
-    // чтобы они выполнились до первого скрипта самой страницы
     private String loadAndInjectHtml() {
         try {
             InputStream is = getAssets().open("denonebet_ai.html");
@@ -174,7 +173,6 @@ public class MainActivity extends Activity {
         public String httpRequest(String url, String method, String headersJson, String body) {
             HttpURLConnection conn = null;
             try {
-                // Подстраховка: переписываем адрес и здесь, на случай запросов мимо fetch
                 if (url != null) {
                     url = url.replace("gigachat.devices.sberbank.ru/api", "api.giga.chat");
                     url = url.replace("gigachat.devices.sberbank.ru", "api.giga.chat");
