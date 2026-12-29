@@ -6,11 +6,22 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.KeyEvent;
+import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
 
 public class MainActivity extends Activity {
 
@@ -18,7 +29,32 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private static final int FILE_CHOOSER_REQUEST = 1001;
 
-    @SuppressLint("SetJavaScriptEnabled")
+    // Скрипт-перехватчик: fetch уходит в Java-мост вместо браузерной сети
+    private static final String FETCH_SHIM =
+        "(function(){if(window.__dbBridge){return;}window.__dbBridge=true;"
+      + "var of=window.fetch.bind(window);"
+      + "window.fetch=function(input,init){try{"
+      + "var url=(typeof input==='string')?input:((input&&input.url)||'');"
+      + "if(!url||url.indexOf('file:')===0){return of(input,init);}"
+      + "if(!init&&typeof input!=='string'){return of(input,init);}"
+      + "var method=(init&&init.method)||'GET';"
+      + "var hh=(init&&init.headers)||{};"
+      + "var headers={};"
+      + "if(hh&&hh.forEach){hh.forEach(function(v,k){headers[k]=v;});}"
+      + "else{for(var k in hh){if(Object.prototype.hasOwnProperty.call(hh,k)){headers[k]=hh[k];}}}"
+      + "var body=(init&&init.body)||'';"
+      + "if(body&&typeof body!=='string'){"
+      + "if(typeof FormData!=='undefined'&&body instanceof FormData){return of(input,init);}"
+      + "if(typeof Blob!=='undefined'&&body instanceof Blob){return of(input,init);}"
+      + "body=String(body);}"
+      + "var raw=window.AndroidBridge.httpRequest(url,method,JSON.stringify(headers),(body==null?'':body));"
+      + "var r=JSON.parse(raw);"
+      + "if(r.error){return Promise.reject(new Error(r.error));}"
+      + "return Promise.resolve(new Response(r.body||'',{status:Math.max(200,Math.min(599,r.status||200)),statusText:'ok',headers:{}}));"
+      + "}catch(e){return Promise.reject(new Error(String((e&&e.message)||e)));}};"
+      + "})();";
+
+    @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -37,7 +73,16 @@ public class MainActivity extends Activity {
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
 
-        webView.setWebViewClient(new WebViewClient());
+        webView.addJavascriptInterface(new NativeBridge(), "AndroidBridge");
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                view.evaluateJavascript(FETCH_SHIM, null);
+                super.onPageFinished(view, url);
+            }
+        });
+
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView view,
@@ -59,6 +104,77 @@ public class MainActivity extends Activity {
         });
 
         webView.loadUrl("file:///android_asset/denonebet_ai.html");
+    }
+
+    // Мост: сетевые запросы выполняет Java, CORS на него не действует
+    private class NativeBridge {
+        @JavascriptInterface
+        public String httpRequest(String url, String method, String headersJson, String body) {
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setConnectTimeout(20000);
+                conn.setReadTimeout(90000);
+                conn.setRequestMethod(method == null || method.isEmpty() ? "GET" : method);
+
+                if (headersJson != null && !headersJson.isEmpty()) {
+                    JSONObject hs = new JSONObject(headersJson);
+                    Iterator<String> it = hs.keys();
+                    while (it.hasNext()) {
+                        String k = it.next();
+                        String v = hs.optString(k, "");
+                        if (!v.isEmpty() && !k.equalsIgnoreCase("content-length")) {
+                            conn.setRequestProperty(k, v);
+                        }
+                    }
+                }
+
+                if (body != null && !body.isEmpty()
+                        && !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)) {
+                    conn.setDoOutput(true);
+                    byte[] data = body.getBytes(StandardCharsets.UTF_8);
+                    conn.setFixedLengthStreamingMode(data.length);
+                    OutputStream os = conn.getOutputStream();
+                    os.write(data);
+                    os.flush();
+                    os.close();
+                }
+
+                int code = conn.getResponseCode();
+                InputStream is = null;
+                try { is = conn.getInputStream(); } catch (Exception ignored) {
+                    is = conn.getErrorStream();
+                }
+                String text = is == null ? "" : readStream(is);
+
+                JSONObject out = new JSONObject();
+                out.put("status", code);
+                out.put("body", text);
+                return out.toString();
+            } catch (Exception e) {
+                try {
+                    JSONObject out = new JSONObject();
+                    String msg = e.getMessage() == null ? "network error" : e.getMessage();
+                    out.put("error", msg);
+                    return out.toString();
+                } catch (Exception ignored) {
+                    return "{\"error\":\"network error\"}";
+                }
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+
+        private String readStream(InputStream is) throws Exception {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                bos.write(buf, 0, n);
+            }
+            is.close();
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        }
     }
 
     @Override
