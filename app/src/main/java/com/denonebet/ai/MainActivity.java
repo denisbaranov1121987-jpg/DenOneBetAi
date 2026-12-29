@@ -29,7 +29,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private static final int FILE_CHOOSER_REQUEST = 1001;
 
-    // Скрипт-перехватчик: fetch уходит в Java-мост вместо браузерной сети
+    // Перехватчик fetch: сетевые запросы идут в Java-мост, внутренние — в браузер
     private static final String FETCH_SHIM =
         "(function(){if(window.__dbBridge){return;}window.__dbBridge=true;"
       + "var of=window.fetch.bind(window);"
@@ -52,6 +52,18 @@ public class MainActivity extends Activity {
       + "if(r.error){return Promise.reject(new Error(r.error));}"
       + "return Promise.resolve(new Response(r.body||'',{status:Math.max(200,Math.min(599,r.status||200)),statusText:'ok',headers:{}}));"
       + "}catch(e){return Promise.reject(new Error(String((e&&e.message)||e)));}};"
+      + "})();";
+
+    // Долговременная память: дублируем localStorage в SharedPreferences Android
+    private static final String STATE_SYNC =
+        "(function(){"
+      + "try{var s=window.AndroidBridge.getPersist();"
+      + "if(s&&localStorage.length===0){var o=JSON.parse(s);for(var k in o){if(Object.prototype.hasOwnProperty.call(o,k)){localStorage.setItem(k,o[k]);}}}}"
+      + "catch(e){}"
+      + "function save(){try{window.AndroidBridge.persistState(JSON.stringify(localStorage));}catch(e){}}"
+      + "setInterval(save,3000);"
+      + "window.addEventListener('pagehide',save);"
+      + "document.addEventListener('visibilitychange',function(){if(document.hidden){save();}});"
       + "})();";
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
@@ -79,6 +91,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 view.evaluateJavascript(FETCH_SHIM, null);
+                view.evaluateJavascript(STATE_SYNC, null);
                 super.onPageFinished(view, url);
             }
         });
@@ -106,7 +119,6 @@ public class MainActivity extends Activity {
         webView.loadUrl("file:///android_asset/denonebet_ai.html");
     }
 
-    // Мост: сетевые запросы выполняет Java, CORS на него не действует
     private class NativeBridge {
         @JavascriptInterface
         public String httpRequest(String url, String method, String headersJson, String body) {
@@ -114,7 +126,6 @@ public class MainActivity extends Activity {
             try {
                 conn = (HttpURLConnection) new URL(url).openConnection();
 
-                // Доверие к серверу Сера: свой SSL-контекст поверх стандартного
                 if (conn instanceof javax.net.ssl.HttpsURLConnection) {
                     javax.net.ssl.HttpsURLConnection https = (javax.net.ssl.HttpsURLConnection) conn;
                     try {
@@ -184,6 +195,21 @@ public class MainActivity extends Activity {
             } finally {
                 if (conn != null) conn.disconnect();
             }
+        }
+
+        @JavascriptInterface
+        public void persistState(String json) {
+            if (json == null) return;
+            getSharedPreferences("dbState", MODE_PRIVATE)
+                    .edit()
+                    .putString("localStorage", json)
+                    .apply();
+        }
+
+        @JavascriptInterface
+        public String getPersist() {
+            return getSharedPreferences("dbState", MODE_PRIVATE)
+                    .getString("localStorage", "");
         }
 
         private String readStream(InputStream is) throws Exception {
