@@ -34,7 +34,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
 
-    private static final String BUILD_TAG = "сборка 30.12.14";
+    private static final String BUILD_TAG = "сборка 30.12.15";
 
     // Коды, при которых шлём повтор (серверная сторона, а не наша ошибка)
     private static final boolean isServerHiccup(int code) {
@@ -219,6 +219,26 @@ public class MainActivity extends Activity {
 
     private static class Resp { int code; String text; }
 
+    // Одинаковый «доверенный» SSL-контекст для всех запросов к Сберу:
+    // без него загрузка файлов падает с Trust anchor not found
+    private void trustAll(javax.net.ssl.HttpsURLConnection https) {
+        try {
+            javax.net.ssl.TrustManager[] tm = new javax.net.ssl.TrustManager[]{
+                new javax.net.ssl.X509TrustManager() {
+                    public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
+                    public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
+                    public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                        return new java.security.cert.X509Certificate[0];
+                    }
+                }
+            };
+            javax.net.ssl.SSLContext sc = javax.net.ssl.SSLContext.getInstance("TLS");
+            sc.init(null, tm, new java.security.SecureRandom());
+            https.setSSLSocketFactory(sc.getSocketFactory());
+            https.setHostnameVerifier((hostname, session) -> true);
+        } catch (Exception ignored) {}
+    }
+
     private class NativeBridge {
 
         private Resp doOnce(String url, String method, String headersJson,
@@ -226,22 +246,7 @@ public class MainActivity extends Activity {
             HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
 
             if (conn instanceof javax.net.ssl.HttpsURLConnection) {
-                javax.net.ssl.HttpsURLConnection https = (javax.net.ssl.HttpsURLConnection) conn;
-                try {
-                    javax.net.ssl.TrustManager[] tm = new javax.net.ssl.TrustManager[]{
-                        new javax.net.ssl.X509TrustManager() {
-                            public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
-                            public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
-                            public java.security.cert.X509Certificate[] getAcceptedIssuers() {
-                                return new java.security.cert.X509Certificate[0];
-                            }
-                        }
-                    };
-                    javax.net.ssl.SSLContext sc = javax.net.ssl.SSLContext.getInstance("TLS");
-                    sc.init(null, tm, new java.security.SecureRandom());
-                    https.setSSLSocketFactory(sc.getSocketFactory());
-                    https.setHostnameVerifier((hostname, session) -> true);
-                } catch (Exception ignored) {}
+                trustAll((javax.net.ssl.HttpsURLConnection) conn);
             }
 
             conn.setConnectTimeout(20000);
@@ -337,7 +342,7 @@ public class MainActivity extends Activity {
                     String flat = flattenContent(baseBody);
                     boolean hasFlat = flat != null && !flat.equals(baseBody);
 
-                    // Шлюз — первым: по логам он отвечает стабильно, канонический адрес даёт 504
+                    // Шлюз — первым: по логам он отвечает стабильно
                     attempts.add(new String[]{url, baseBody, ct, "шлюз, как есть"});
                     attempts.add(new String[]{url, asciiEscape(baseBody), ct, "шлюз, ASCII"});
                     if (hasFlat) {
@@ -378,14 +383,12 @@ public class MainActivity extends Activity {
                                 out.put("body", last.text);
                                 return out.toString();
                             }
-                            // Серверная авария — ждём и шлём ещё раз
                             if (isServerHiccup(last.code) && tryNo < RETRY_COUNT) {
                                 attemptLog.append("  сервер 5xx, пауза ")
                                         .append(RETRY_PAUSE_MS / 1000).append(" с...\n");
                                 Thread.sleep(RETRY_PAUSE_MS);
                                 continue;
                             }
-                            // Наша ошибка (400/401/404 и т.п.) — пробуем следующий вариант
                             break;
                         } catch (InterruptedException ie) {
                             Thread.currentThread().interrupt();
@@ -433,8 +436,7 @@ public class MainActivity extends Activity {
             }
         }
 
-        // Загрузка скриншота в GigaChat: multipart собирается здесь, в Java,
-        // чтобы запрос не шёл напрямую из браузера и не рвался на CORS
+        // Загрузка скриншота в GigaChat: multipart собирается здесь, в Java
         @JavascriptInterface
         public String uploadFile(String url, String auth, String dataUrl) {
             try {
@@ -511,6 +513,9 @@ public class MainActivity extends Activity {
 
         private Resp doUploadOnce(String url, String auth, String boundary, byte[] body) throws Exception {
             HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            if (conn instanceof javax.net.ssl.HttpsURLConnection) {
+                trustAll((javax.net.ssl.HttpsURLConnection) conn);
+            }
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(120000);
             conn.setRequestMethod("POST");
