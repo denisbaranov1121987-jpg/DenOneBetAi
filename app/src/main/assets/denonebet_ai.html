@@ -472,8 +472,8 @@ function refreshAdmin(){
     ? "Запросы идут напрямую в GigaChat Сбера: ключ сам обновляется на временный токен каждые 30 минут."
     : "Подойдёт любой OpenAI-совместимый адрес: ProxyAPI, VseGPT, Hugging Face и другие.";
   $("urlLbl").textContent = g ? "Адрес API (исправлен Сбер)" : "Адрес API";
-  if(g){ $("apiUrl").value="https://gigachat.devices.sberbank.ru/api/v1"; }
-  else if($("apiUrl").value==="https://gigachat.devices.sberbank.ru/api/v1"){ $("apiUrl").value=S.apiUrl && S.apiUrl!=="gigachat" ? S.apiUrl : "https://api.proxyapi.ru/v1"; }
+  if(g){ $("apiUrl").value="https://api.giga.chat/v1"; }
+  else if($("apiUrl").value==="https://api.giga.chat/v1"){ $("apiUrl").value=S.apiUrl && S.apiUrl!=="gigachat" ? S.apiUrl : "https://api.proxyapi.ru/v1"; }
   $("model").value = S.model || (g?"gigachat-max":"gpt-4o-mini");
   $("prompt").value = S.prompt || DEFAULT_PROMPT;
 }
@@ -562,13 +562,13 @@ async function chatOnce(messages, imageData, asVision){
     const body = {model:S.model||"gigachat-max", messages:[{role:"user", content}], max_tokens:4000, temperature:0.4};
     let r;
     try{
-      r = await fetch("https://gigachat.devices.sberbank.ru/api/v1/chat/completions", {
+      r = await fetch("https://api.giga.chat/v1/chat/completions", {
         method:"POST",
         headers:{"Authorization":"Bearer "+tok, "Content-Type":"application/json"},
         body:JSON.stringify(body)
       });
       if(r.status===401){ gigaTok=null; const t2=await gigaToken();
-        r = await fetch("https://gigachat.devices.sberbank.ru/api/v1/chat/completions", {
+        r = await fetch("https://api.giga.chat/v1/chat/completions", {
           method:"POST", headers:{"Authorization":"Bearer "+t2, "Content-Type":"application/json"},
           body:JSON.stringify(body)});
       }
