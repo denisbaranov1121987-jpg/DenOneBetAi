@@ -314,7 +314,7 @@ body.dark img{filter:brightness(.92)}
     <b style="font-size:16px">Провайдер</b>
     <div class="seg" id="provSeg">
       <button type="button" id="provOai">OpenAI-совместимый</button>
-      <button type="button" id="provGiga">GigaChat</button>
+      <button type="button" id="provGiga">GigaChat-2</button>
     </div>
     <p class="hint" id="provHint"></p>
     <label id="urlLbl">Адрес API</label><input type="text" id="apiUrl" placeholder="https://api.proxyapi.ru/v1">
@@ -469,17 +469,17 @@ function refreshAdmin(){
   $("provGiga").classList.toggle("on", g);
   $("gigaHint").style.display = g?"block":"none";
   $("provHint").textContent = g
-    ? "Запросы идут напрямую в GigaChat Сбера: ключ сам обновляется на временный токен каждые 30 минут."
+    ? "Запросы идут напрямую в GigaChat-2 Сбера: ключ сам обновляется на временный токен каждые 30 минут."
     : "Подойдёт любой OpenAI-совместимый адрес: ProxyAPI, VseGPT, Hugging Face и другие.";
   $("urlLbl").textContent = g ? "Адрес API (исправлен Сбер)" : "Адрес API";
   if(g){ $("apiUrl").value="https://api.giga.chat/v1"; }
   else if($("apiUrl").value==="https://api.giga.chat/v1"){ $("apiUrl").value=S.apiUrl && S.apiUrl!=="gigachat" ? S.apiUrl : "https://api.proxyapi.ru/v1"; }
-  $("model").value = S.model || (g?"GigaChat":"gpt-4o-mini");
+  $("model").value = S.model || (g?"GigaChat-2":"gpt-4o-mini");
   $("prompt").value = S.prompt || DEFAULT_PROMPT;
 }
 $("provOai").addEventListener("click", ()=>{ S.provider="openai"; save(); refreshAdmin(); });
 $("provGiga").addEventListener("click", ()=>{ S.provider="giga"; save(); refreshAdmin();
-  if(!$("model").value||$("model").value==="gpt-4o-mini") $("model").value="GigaChat";
+  if(!$("model").value||$("model").value==="gpt-4o-mini") $("model").value="GigaChat-2";
 });
 $("btnSave").addEventListener("click", ()=>{
   if(S.provider!=="giga") S.apiUrl=$("apiUrl").value.trim();
@@ -507,11 +507,11 @@ function applyAdmin(){
   save();
 }
 
-/* ---------- GigaChat: токен и загрузка файла ---------- */
+/* ---------- GigaChat-2: токен и загрузка файла ---------- */
 let gigaTok = null; // {tok, exp}
 async function gigaToken(){
   if(gigaTok && Date.now() < gigaTok.exp) return gigaTok.tok;
-  if(!S.key) throw new Error("Ключ GigaChat не задан");
+  if(!S.key) throw new Error("Ключ GigaChat-2 не задан");
   let r;
   try{
     r = await fetch("https://ngw.devices.sberbank.ru:9443/api/v2/oauth", {
@@ -525,12 +525,12 @@ async function gigaToken(){
       body:"scope=GIGACHAT_API_PERS"
     });
   }catch(e){
-    throw new Error("Браузер не смог обратиться к серверу авторизации GigaChat. Причина: сеть недоступна или браузер заблокировал запрос (CORS). Подробности: "+e.message);
+    throw new Error("Браузер не смог обратиться к серверу авторизации GigaChat-2. Причина: сеть недоступна или браузер заблокировал запрос (CORS). Подробности: "+e.message);
   }
   if(!r.ok){
     const t = await r.text();
-    if(r.status===401) throw new Error("Сервер авторизации GigaChat отклонил ключ (401). Проверьте строку секрета в поле «API-ключ» — она должна начинаться с Base64-фрагмента.");
-    throw new Error("Ошибка авторизации GigaChat, код "+r.status+". Ответ сервера: "+t.slice(0,300));
+    if(r.status===401) throw new Error("Сервер авторизации GigaChat-2 отклонил ключ (401). Проверьте строку секрета в поле «API-ключ» — она должна начинаться с Base64-фрагмента.");
+    throw new Error("Ошибка авторизации GigaChat-2, код "+r.status+". Ответ сервера: "+t.slice(0,300));
   }
   const j = await r.json();
   gigaTok = {tok: j.access_token, exp: Date.now() + 25*60*1000}; // обновляем за 5 мин до конца 30-минутного срока
@@ -545,7 +545,7 @@ async function gigaUpload(dataUrl){
   const r = await fetch("https://api.giga.chat/v1/files", {
     method:"POST", headers:{"Authorization":"Bearer "+tok, "Accept":"application/json", "User-Agent":"DenOneBet/1.0"}, body:fd
   });
-  if(!r.ok) throw new Error("GigaChat не принял скриншот (код "+r.status+"). Ответ: "+(await r.text()).slice(0,300));
+  if(!r.ok) throw new Error("GigaChat-2 не принял скриншот (код "+r.status+"). Ответ: "+(await r.text()).slice(0,300));
   const j = await r.json();
   return j.id;
 }
@@ -560,9 +560,9 @@ async function chatOnce(messages, imageData, asVision){
       const fid = await gigaUpload(imageData);
       content = [{type:"text", text: txt}, {type:"image_url", image_url:{url:fid}}];
     }
-    const GIGA_MODEL_MAP = {"gigachat":"GigaChat","gigachat-max":"GigaChat-Max","gigachat-pro":"GigaChat-Pro","gigachat-lite":"GigaChat-Lite","gigachat-plus":"GigaChat-Plus"};
+    const GIGA_MODEL_MAP = {"gigachat":"GigaChat-2-2","gigachat-max":"GigaChat-2-2-Max","gigachat-pro":"GigaChat-2-2-Pro","gigachat-lite":"GigaChat-2-2","gigachat-plus":"GigaChat-2-2-Pro"};
     const rawModel = (S.model||"").trim();
-    const mdl = GIGA_MODEL_MAP[rawModel.toLowerCase()] || rawModel || "GigaChat";
+    const mdl = GIGA_MODEL_MAP[rawModel.toLowerCase()] || rawModel || "GigaChat-2";
     const body = {model:mdl, messages:[{role:"user", content}], max_tokens:4000, temperature:0.4};
     let r;
     try{
@@ -577,13 +577,13 @@ async function chatOnce(messages, imageData, asVision){
           body:JSON.stringify(body)});
       }
     }catch(e){
-      throw new Error("Браузер не смог обратиться к GigaChat. Причина: сеть недоступна или браузер заблокировал запрос (CORS). Подробности: "+e.message);
+      throw new Error("Браузер не смог обратиться к GigaChat-2. Причина: сеть недоступна или браузер заблокировал запрос (CORS). Подробности: "+e.message);
     }
     if(!r.ok){
       const t = await r.text();
-      if(r.status===401||r.status===403) throw new Error("GigaChat отклонил запрос ("+r.status+"). Проверьте ключ в «Админ» и доступ проекта к API.");
-      if(r.status===429) throw new Error("Лимит запросов GigaChat исчерпан. Подождите минуту или проверьте баланс Freemium.");
-      throw new Error("Ошибка GigaChat, код "+r.status+". Ответ сервера: "+t.slice(0,300));
+      if(r.status===401||r.status===403) throw new Error("GigaChat-2 отклонил запрос ("+r.status+"). Проверьте ключ в «Админ» и доступ проекта к API.");
+      if(r.status===429) throw new Error("Лимит запросов GigaChat-2 исчерпан. Подождите минуту или проверьте баланс Freemium.");
+      throw new Error("Ошибка GigaChat-2, код "+r.status+". Ответ сервера: "+t.slice(0,300));
     }
     const j = await r.json();
     return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "";
