@@ -476,6 +476,7 @@ function refreshAdmin(){
   else if($("apiUrl").value==="https://api.giga.chat/v1"){ $("apiUrl").value=S.apiUrl && S.apiUrl!=="gigachat" ? S.apiUrl : "https://api.proxyapi.ru/v1"; }
   $("model").value = S.model || (g?"GigaChat-2":"gpt-4o-mini");
   $("prompt").value = S.prompt || DEFAULT_PROMPT;
+  $("apiKey").value = S.key || "";
 }
 $("provOai").addEventListener("click", ()=>{ S.provider="openai"; save(); refreshAdmin(); });
 $("provGiga").addEventListener("click", ()=>{ S.provider="giga"; save(); refreshAdmin();
@@ -503,7 +504,9 @@ $("btnTest").addEventListener("click", async ()=>{
 });
 function applyAdmin(){
   if(S.provider!=="giga") S.apiUrl=$("apiUrl").value.trim();
-  S.model=$("model").value.trim(); S.key=$("apiKey").value.trim();
+  S.model=$("model").value.trim();
+  const kv = $("apiKey").value.trim();
+  if(kv) S.key = kv;
   save();
 }
 
@@ -538,6 +541,16 @@ async function gigaToken(){
 }
 async function gigaUpload(dataUrl){
   const tok = await gigaToken();
+  if(window.AndroidBridge && window.AndroidBridge.uploadFile){
+    const raw = window.AndroidBridge.uploadFile("https://api.giga.chat/v1/files", "Bearer "+tok, dataUrl);
+    let j;
+    try{ j = JSON.parse(raw); }catch(e){
+      throw new Error("GigaChat-2 вернул непонятный ответ на загрузку скриншота: "+String(raw).slice(0,200));
+    }
+    if(j.id) return j.id;
+    throw new Error(j.error || ("GigaChat-2 не принял скриншот. Ответ: "+String(raw).slice(0,300)));
+  }
+  // запасной путь для обычного браузера
   const blob = await (await fetch(dataUrl)).blob();
   const fd = new FormData();
   fd.append("file", blob, "screenshot.jpg");
@@ -1257,21 +1270,4 @@ function startNetCheck(){
     const iv=setInterval(()=>{
       const out=$("testOut") ? $("testOut").textContent : "";
       if(out.indexOf("Связь есть")>=0){ setBadge("связь есть","ok"); clearInterval(iv); }
-      else if(out.indexOf("Связь не")>=0){ setBadge("связь нет","bad"); clearInterval(iv); }
-      else if(Date.now()-t0>20000){ setBadge("связь нет","bad"); clearInterval(iv); }
-    }, 500);
-  }, 800);
-}
-
-/* ---------- заставка ---------- */
-function runSplash(){
-  const sp=$("splash"); if(!sp) return;
-  const quiet = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  setTimeout(()=>{ sp.classList.add("gone"); setTimeout(()=>sp.remove(), 700); }, quiet?200:2600);
-}
-
-refreshAdmin(); renderHist(); renderBets(); renderStats(); refreshCalcSeg(); renderCalcInit(); renderExpert(); renderReminders();
-renderDev(); renderPartners(); applyTheme(); startNetCheck(); runSplash();
-</script>
-</body>
-</html>
+      else if(out.indexOf("Связь не")>=0){ setBadge("связь не�
