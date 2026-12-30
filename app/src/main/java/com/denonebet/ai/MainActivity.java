@@ -34,7 +34,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
 
-    private static final String BUILD_TAG = "сборка 30.12.13";
+    private static final String BUILD_TAG = "сборка 30.12.14";
 
     // Коды, при которых шлём повтор (серверная сторона, а не наша ошибка)
     private static final boolean isServerHiccup(int code) {
@@ -337,16 +337,17 @@ public class MainActivity extends Activity {
                     String flat = flattenContent(baseBody);
                     boolean hasFlat = flat != null && !flat.equals(baseBody);
 
-                    attempts.add(new String[]{canon, baseBody, ct, "канон, как есть"});
-                    attempts.add(new String[]{canon, asciiEscape(baseBody), ct, "канон, ASCII"});
+                    // Шлюз — первым: по логам он отвечает стабильно, канонический адрес даёт 504
+                    attempts.add(new String[]{url, baseBody, ct, "шлюз, как есть"});
+                    attempts.add(new String[]{url, asciiEscape(baseBody), ct, "шлюз, ASCII"});
                     if (hasFlat) {
-                        attempts.add(new String[]{canon, flat, ct, "канон, content строкой"});
+                        attempts.add(new String[]{url, flat, ct, "шлюз, content строкой"});
                     }
                     if (!canon.equals(url)) {
-                        attempts.add(new String[]{url, baseBody, ct, "шлюз, как есть"});
-                        attempts.add(new String[]{url, asciiEscape(baseBody), ct, "шлюз, ASCII"});
+                        attempts.add(new String[]{canon, baseBody, ct, "канон, как есть"});
+                        attempts.add(new String[]{canon, asciiEscape(baseBody), ct, "канон, ASCII"});
                         if (hasFlat) {
-                            attempts.add(new String[]{url, flat, ct, "шлюз, content строкой"});
+                            attempts.add(new String[]{canon, flat, ct, "канон, content строкой"});
                         }
                     }
                 } else {
@@ -430,6 +431,110 @@ public class MainActivity extends Activity {
                 writeDiagFile(BUILD_TAG + "\nИСКЛЮЧЕНИЕ: " + msg + "\nадрес: " + url + "\n");
                 return "{\"error\":" + JSONObject.quote(msg + " [" + BUILD_TAG + "]") + "}";
             }
+        }
+
+        // Загрузка скриншота в GigaChat: multipart собирается здесь, в Java,
+        // чтобы запрос не шёл напрямую из браузера и не рвался на CORS
+        @JavascriptInterface
+        public String uploadFile(String url, String auth, String dataUrl) {
+            try {
+                String b64 = dataUrl == null ? "" : dataUrl;
+                String mime = "image/jpeg";
+                if (b64.startsWith("data:")) {
+                    int semi = b64.indexOf(';');
+                    int comma = b64.indexOf(',');
+                    if (semi > 0 && semi < b64.length()) mime = b64.substring(5, semi);
+                    if (comma >= 0) b64 = b64.substring(comma + 1);
+                }
+                byte[] fileBytes;
+                try {
+                    fileBytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                } catch (Exception e) {
+                    return "{\"error\":" + JSONObject.quote("Не удалось прочитать скриншот (ошибка base64)") + "}";
+                }
+
+                String boundary = "----DenOneBet" + System.currentTimeMillis();
+                ByteArrayOutputStream mp = new ByteArrayOutputStream();
+                mp.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+                mp.write(("Content-Disposition: form-data; name=\"file\"; filename=\"screenshot.jpg\"\r\n").getBytes(StandardCharsets.UTF_8));
+                mp.write(("Content-Type: " + mime + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                mp.write(fileBytes);
+                mp.write(("\r\n--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+                mp.write("Content-Disposition: form-data; name=\"purpose\"\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+                mp.write("GIGACHAT_PURPOSE_GET_IMAGE\r\n".getBytes(StandardCharsets.UTF_8));
+                mp.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+                byte[] body = mp.toByteArray();
+
+                String canon = url == null ? "" : url
+                        .replace("api.giga.chat/v1", "gigachat.devices.sberbank.ru/api/v1")
+                        .replace("api.giga.chat", "gigachat.devices.sberbank.ru");
+
+                List<String[]> urls = new ArrayList<>();
+                urls.add(new String[]{url, "шлюз"});
+                if (!canon.equals(url)) urls.add(new String[]{canon, "канон"});
+
+                StringBuilder log = new StringBuilder();
+                for (String[] u : urls) {
+                    for (int tryNo = 1; tryNo <= RETRY_COUNT; tryNo++) {
+                        try {
+                            Resp r = doUploadOnce(u[0], auth, boundary, body);
+                            log.append("Загрузка ").append(tryNo).append(" (").append(u[1]).append("): ")
+                                    .append(u[0]).append(" -> код ").append(r.code)
+                                    .append(" | ответ: ").append(shorten(r.text, 300)).append("\n");
+                            if (r.code < 300) {
+                                writeDiagFile(BUILD_TAG + "\nЗАГРУЗКА СКРИНШОТА — УСПЕХ\n" + log);
+                                return r.text;
+                            }
+                            if (isServerHiccup(r.code) && tryNo < RETRY_COUNT) {
+                                Thread.sleep(RETRY_PAUSE_MS);
+                                continue;
+                            }
+                            break;
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        } catch (Exception e) {
+                            log.append("Загрузка ").append(tryNo).append(" (").append(u[1])
+                                    .append("): исключение ").append(e.getMessage()).append("\n");
+                        }
+                    }
+                }
+                writeDiagFile(BUILD_TAG + "\nЗАГРУЗКА СКРИНШОТА — НЕ УДАЛАСЬ\n" + log);
+                return "{\"error\":" + JSONObject.quote("Не удалось загрузить скриншот в GigaChat-2\n" + log
+                        + "\nПОЛНЫЙ ЛОГ: Android/data/com.denonebet.ai/files/db_diag.txt") + "}";
+            } catch (Exception e) {
+                String msg = e.getMessage() == null ? "upload error" : e.getMessage();
+                writeDiagFile(BUILD_TAG + "\nЗАГРУЗКА — ИСКЛЮЧЕНИЕ: " + msg + "\n");
+                return "{\"error\":" + JSONObject.quote(msg + " [" + BUILD_TAG + "]") + "}";
+            }
+        }
+
+        private Resp doUploadOnce(String url, String auth, String boundary, byte[] body) throws Exception {
+            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(20000);
+            conn.setReadTimeout(120000);
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("User-Agent", "DenOneBetAI/1.0 (Android)");
+            if (auth != null && !auth.isEmpty()) conn.setRequestProperty("Authorization", auth);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+            conn.setDoOutput(true);
+            conn.setFixedLengthStreamingMode(body.length);
+            OutputStream os = conn.getOutputStream();
+            os.write(body);
+            os.flush();
+            os.close();
+            int code = conn.getResponseCode();
+            InputStream is = null;
+            try { is = conn.getInputStream(); } catch (Exception ignored) {
+                is = conn.getErrorStream();
+            }
+            String text = is == null ? "" : readStream(is);
+            conn.disconnect();
+            Resp r = new Resp();
+            r.code = code;
+            r.text = text;
+            return r;
         }
 
         private String asciiEscape(String s) {
