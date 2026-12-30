@@ -1270,4 +1270,21 @@ function startNetCheck(){
     const iv=setInterval(()=>{
       const out=$("testOut") ? $("testOut").textContent : "";
       if(out.indexOf("Связь есть")>=0){ setBadge("связь есть","ok"); clearInterval(iv); }
-      else if(out.indexOf("Связь не")>=0){ setBadge("связь не�
+      else if(out.indexOf("Связь не")>=0){ setBadge("связь нет","bad"); clearInterval(iv); }
+      else if(Date.now()-t0>20000){ setBadge("связь нет","bad"); clearInterval(iv); }
+    }, 500);
+  }, 800);
+}
+
+/* ---------- заставка ---------- */
+function runSplash(){
+  const sp=$("splash"); if(!sp) return;
+  const quiet = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  setTimeout(()=>{ sp.classList.add("gone"); setTimeout(()=>sp.remove(), 700); }, quiet?200:2600);
+}
+
+refreshAdmin(); renderHist(); renderBets(); renderStats(); refreshCalcSeg(); renderCalcInit(); renderExpert(); renderReminders();
+renderDev(); renderPartners(); applyTheme(); startNetCheck(); runSplash();
+</script>
+</body>
+</html>
