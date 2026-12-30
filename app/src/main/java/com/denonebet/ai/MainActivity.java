@@ -34,7 +34,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
 
-    private static final String BUILD_TAG = "сборка 30.12.11";
+    private static final String BUILD_TAG = "сборка 30.12.12";
 
     // Коды, при которых шлём повтор (серверная сторона, а не наша ошибка)
     private static final boolean isServerHiccup(int code) {
@@ -114,6 +114,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 view.evaluateJavascript(FETCH_SHIM, null);
+                view.evaluateJavascript(STATE_RESTORE, null);
                 view.evaluateJavascript(STATE_HOOKS, null);
                 super.onPageFinished(view, url);
             }
