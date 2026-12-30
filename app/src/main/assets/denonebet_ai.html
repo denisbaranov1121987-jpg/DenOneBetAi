@@ -474,12 +474,12 @@ function refreshAdmin(){
   $("urlLbl").textContent = g ? "Адрес API (исправлен Сбер)" : "Адрес API";
   if(g){ $("apiUrl").value="https://api.giga.chat/v1"; }
   else if($("apiUrl").value==="https://api.giga.chat/v1"){ $("apiUrl").value=S.apiUrl && S.apiUrl!=="gigachat" ? S.apiUrl : "https://api.proxyapi.ru/v1"; }
-  $("model").value = S.model || (g?"gigachat-max":"gpt-4o-mini");
+  $("model").value = S.model || (g?"gigachat":"gpt-4o-mini");
   $("prompt").value = S.prompt || DEFAULT_PROMPT;
 }
 $("provOai").addEventListener("click", ()=>{ S.provider="openai"; save(); refreshAdmin(); });
 $("provGiga").addEventListener("click", ()=>{ S.provider="giga"; save(); refreshAdmin();
-  if(!$("model").value||$("model").value==="gpt-4o-mini") $("model").value="gigachat-max";
+  if(!$("model").value||$("model").value==="gpt-4o-mini") $("model").value="gigachat";
 });
 $("btnSave").addEventListener("click", ()=>{
   if(S.provider!=="giga") S.apiUrl=$("apiUrl").value.trim();
@@ -559,7 +559,7 @@ async function chatOnce(messages, imageData, asVision){
       const fid = await gigaUpload(imageData);
       content.push({type:"image_url", image_url:{url:fid}});
     }
-    const body = {model:S.model||"gigachat-max", messages:[{role:"user", content}], max_tokens:4000, temperature:0.4};
+    const body = {model:S.model||"gigachat", messages:[{role:"user", content}], max_tokens:4000, temperature:0.4};
     let r;
     try{
       r = await fetch("https://api.giga.chat/v1/chat/completions", {
