@@ -34,7 +34,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
 
-    private static final String BUILD_TAG = "сборка 30.12.12";
+    private static final String BUILD_TAG = "сборка 30.12.13";
 
     // Коды, при которых шлём повтор (серверная сторона, а не наша ошибка)
     private static final boolean isServerHiccup(int code) {
@@ -89,6 +89,21 @@ public class MainActivity extends Activity {
       + "document.addEventListener('visibilitychange',function(){if(document.hidden){window.__dbSave();}});"
       + "})();";
 
+    private static final String JS_DIAG =
+        "(function(){try{"
+      + "var out='bridge='+(typeof window.AndroidBridge!=='undefined'&&window.AndroidBridge!==null);"
+      + "var names=[];for(var i=0;i<localStorage.length;i++){names.push(localStorage.key(i));}"
+      + "out+=' keys='+names.length+' ['+names.join(',')+']';"
+      + "for(var j=0;j<names.length;j++){"
+      + "var v=localStorage.getItem(names[j]);"
+      + "if(v&&v.length>60){v=v.substring(0,8)+'...('+v.length+')';}"
+      + "out+='\\n'+names[j]+'='+v;}"
+      + "if(window.AndroidBridge&&window.AndroidBridge.getPersist){"
+      + "var p=window.AndroidBridge.getPersist();"
+      + "out+='\\npersist.len='+(p?p.length:0);}"
+      + "if(window.AndroidBridge&&window.AndroidBridge.diagLog){window.AndroidBridge.diagLog(out);}"
+      + "}catch(e){try{window.AndroidBridge.diagLog('JS_DIAG error: '+e);}catch(e2){}}})();";
+
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -116,6 +131,7 @@ public class MainActivity extends Activity {
                 view.evaluateJavascript(FETCH_SHIM, null);
                 view.evaluateJavascript(STATE_RESTORE, null);
                 view.evaluateJavascript(STATE_HOOKS, null);
+                view.evaluateJavascript(JS_DIAG, null);
                 super.onPageFinished(view, url);
             }
         });
@@ -499,6 +515,11 @@ public class MainActivity extends Activity {
         public String getPersist() {
             return getSharedPreferences("dbState", MODE_PRIVATE)
                     .getString("localStorage", "");
+        }
+
+        @JavascriptInterface
+        public void diagLog(String text) {
+            writeDiagFile("JS-ДИАГНОСТИКА\n" + (text == null ? "пусто" : text));
         }
 
         private String readStream(InputStream is) throws Exception {
