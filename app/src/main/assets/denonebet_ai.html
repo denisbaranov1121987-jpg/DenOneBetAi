@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
@@ -154,6 +154,28 @@ body.dark img{filter:brightness(.92)}
 .partner p{color:var(--muted);font-size:13.5px;margin:2px 0 0}
 #netBadge.ok{color:var(--green);border-color:var(--green)}
 #netBadge.bad{color:var(--red);border-color:var(--red)}
+/* --- burger + drawer --- */
+.burger{background:none;border:1px solid var(--line);border-radius:10px;color:inherit;font-size:18px;padding:2px 9px;margin-right:8px;line-height:1.35;cursor:pointer}
+.ovl{position:fixed;inset:0;background:rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:.2s;z-index:60}
+.ovl.on{opacity:1;pointer-events:auto}
+.drawer{position:fixed;top:0;left:0;bottom:0;width:264px;max-width:82vw;background:var(--card,#fff);z-index:70;transform:translateX(-108%);transition:.22s;box-shadow:2px 0 18px rgba(0,0,0,.28);padding:16px 12px;display:flex;flex-direction:column;gap:6px;overflow-y:auto}
+.drawer.on{transform:none}
+.drawer .dHead{font-weight:800;color:#e10038;letter-spacing:.4px;margin:2px 4px 10px;font-size:13px}
+.drawer button{text-align:left;border:1px solid var(--line);background:none;border-radius:12px;padding:12px 14px;font-size:15px;font-weight:600;color:inherit;cursor:pointer}
+.drawer button:active{background:rgba(225,0,56,.08)}
+nav.tabbar{display:none!important}
+/* --- markdown отчёт --- */
+.block .md{white-space:normal}
+.md h3{color:#e10038;margin:12px 0 6px;font-size:16px}
+.md h4{color:#e10038;margin:10px 0 4px;font-size:14.5px}
+.md p{margin:4px 0;font-size:14px;line-height:1.45}
+.md ul,.md ol{margin:4px 0 6px 18px;padding:0}
+.md li{margin:2px 0;font-size:14px;line-height:1.4}
+.md b{font-weight:700}
+.md i{opacity:.85}
+.md table{border-collapse:collapse;margin:6px 0;width:100%;font-size:13px}
+.md td,.md th{border:1px solid var(--line);padding:4px 6px;text-align:left}
+.md a{color:#e10038;word-break:break-all}
 </style>
 </head>
 <body>
@@ -164,8 +186,20 @@ body.dark img{filter:brightness(.92)}
   <div class="spBar"><i></i></div>
 </div>
 
-<header><h1>DENONEBET AI</h1><span class="tri"></span><span id="netBadge" style="font-size:12px;border:1px solid var(--line);border-radius:10px;padding:3px 8px;white-space:nowrap;color:var(--muted)">нет ключа</span>
+<header><button class="burger" id="btnMenu" aria-label="Меню">☰</button><h1>DENONEBET AI</h1><span class="tri"></span><span id="netBadge" style="font-size:12px;border:1px solid var(--line);border-radius:10px;padding:3px 8px;white-space:nowrap;color:var(--muted)">нет ключа</span>
 </header>
+<div class="ovl" id="ovl"></div>
+<aside class="drawer" id="drawer">
+  <div class="dHead">DENONEBET AI · МЕНЮ</div>
+  <button data-tab="scr">📷 Скрин</button>
+  <button data-tab="matches">⚽ Матчи</button>
+  <button data-tab="bets">🎯 Ставки</button>
+  <button data-tab="stats">📊 Статистика</button>
+  <button data-tab="calc">🧮 Калькулятор</button>
+  <button data-tab="expert">🧠 Эксперт</button>
+  <button data-tab="partners">🤝 Партнёры</button>
+  <button data-tab="admin">⚙️ Админ</button>
+</aside>
 <main>
 
 <section id="scr" class="screen">
@@ -259,6 +293,12 @@ body.dark img{filter:brightness(.92)}
     <div class="streak" id="statStreak"></div>
   </div>
   <div class="card">
+    <h3>Прогнозы исходов — Этап 3</h3>
+    <p class="hint">Вероятности П1/Х/П2 запоминаются из каждого разбора. Введите финальный счёт — приложение само отметит, угадан ли прогноз.</p>
+    <div class="tiles" id="predTiles"></div>
+    <div id="predList"></div>
+</div>
+<div class="card">
     <p class="hint">Укажите сумму ставки — прибыль и ROI посчитаются автоматически. Возраст ставки считается от момента добавления в трекер.</p>
     <div id="statList"></div>
     <button class="btn ghost" id="btnResetStats" style="margin-top:12px">Обнулить статистику</button>
@@ -396,10 +436,10 @@ let lastReport = "";
 let S = load();
 function load(){
   try{ return Object.assign({
-    provider:"openai", apiUrl:"https://api.proxyapi.ru/v1", model:"gpt-4o-mini", key:"", theme:"light",
+    provider:"giga", apiUrl:"https://api.giga.chat/v1", model:"GigaChat-2", key:"", theme:"light",
     prompt:DEFAULT_PROMPT, bets:[], hist:[], partners:[], dev:{}
   }, JSON.parse(localStorage.getItem("denonebet")||"{}")); }
-  catch(e){ return {provider:"openai",apiUrl:"https://api.proxyapi.ru/v1",model:"gpt-4o-mini",key:"",prompt:DEFAULT_PROMPT,bets:[],hist:[],dev:{}}; }
+  catch(e){ return {provider:"giga",apiUrl:"https://api.giga.chat/v1",model:"GigaChat-2",key:"",prompt:DEFAULT_PROMPT,bets:[],hist:[],dev:{}}; }
 }
 function save(){ localStorage.setItem("denonebet", JSON.stringify(S)); }
 
@@ -703,43 +743,86 @@ const BLOCK_TITLES = [
   [/^этап 4/i,"Этап 4 · Ставки"],
   [/^этап 5/i,"Этап 5 · Контекст"]
 ];
+function escMd(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
+function inlMd(s){
+  s=escMd(s);
+  s=s.replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>");
+  s=s.replace(/(^|[\s(«])\*([^*\n]+)\*(?=[\s).,;:!?»]|$)/g,"$1<i>$2</i>");
+  s=s.replace(/(https?:\/\/[^\s<)«»]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>');
+  return s;
+}
+function md2html(md){
+  const out=[],lines=md.split("\n");let i=0,list=null,tbl=false;
+  const cl=()=>{if(list){out.push("</"+list+">");list=null;}};
+  const ct=()=>{if(tbl){out.push("</table>");tbl=false;}};
+  while(i<lines.length){
+    const tr=lines[i].replace(/\s+$/,"").trim();
+    if(/^\|.*\|/.test(tr)&&tr.replace(/\|/g,"").trim()!==""&&!/^\|[\s:|-]+\|$/.test(tr)){
+      cl();
+      const cells=tr.split("|").slice(1,-1).map(c=>c.trim());
+      if(!tbl){tbl=true;out.push('<table><tr>'+cells.map(c=>"<th>"+inlMd(c)+"</th>").join("")+'</tr>');}
+      else out.push('<tr>'+cells.map(c=>"<td>"+inlMd(c)+"</td>").join("")+'</tr>');
+      i++;continue;
+    }
+    ct();
+    const h=tr.match(/^(#{1,4})\s+(.*)$/);
+    if(h){cl();const lvl=h[1].length<=1?3:4;out.push("<h"+lvl+">"+inlMd(h[2])+"</h"+lvl+">");i++;continue;}
+    if(/^\s*(\*|-|•)\s+/.test(tr)){const it=tr.replace(/^\s*(\*|-|•)\s+/,"");if(list!=="ul"){cl();list="ul";out.push("<ul>");}out.push("<li>"+inlMd(it)+"</li>");i++;continue;}
+    const om=tr.match(/^\s*(\d+)[.)]\s+/);
+    if(om){const it=tr.slice(om[0].length);if(list!=="ol"){cl();list="ol";out.push("<ol>");}out.push("<li>"+inlMd(it)+"</li>");i++;continue;}
+    cl();
+    if(!tr){i++;continue;}
+    out.push("<p>"+inlMd(tr)+"</p>");
+    i++;
+  }
+  cl();ct();
+  return out.join("");
+}
 function renderReport(text){
   lastReport = text;
   const rep = $("report");
   const ra=$("repAct"); if(ra) ra.classList.remove("hidden");
   rep.innerHTML = "";
   const lines = text.split("\n");
-  let cur = null;
+  let cur = null, buf = [];
   const mkBlock = title => {
     const b=document.createElement("div"); b.className="block";
     const h=document.createElement("h3"); h.textContent=title; b.appendChild(h);
     rep.appendChild(b); return b;
   };
+  const flush = () => {
+    if(!cur||!buf.length){ buf=[]; return; }
+    const d=document.createElement("div"); d.className="md";
+    d.innerHTML = md2html(buf.join("\n"));
+    cur.appendChild(d); buf=[];
+  };
   lines.forEach(raw=>{
     const line = raw.replace(/\s+$/,"");
     const hit = BLOCK_TITLES.find(([re])=>re.test(line.trim()));
     if(hit){
+      flush();
       cur = mkBlock(hit[1]);
-      const rest = line.trim().replace(BLOCK_TITLES.find(([re])=>re.test(line.trim()))[0],"").replace(/^[—–-]\s*/,"").trim();
-      const pre=document.createElement("pre"); pre.textContent = rest ? rest+"\n" : "";
-      cur.appendChild(pre);
+      const rest = line.trim().replace(hit[0],"").replace(/^[—–-]\s*/,"").trim();
+      if(rest) buf.push(rest);
       return;
     }
-    if(!cur){ cur = mkBlock("Разбор"); }
-    if(/^[EGF]\)\s*SAFE PICK|^F\)\s*MEDIUM PICK|^G\)\s*RISK PICK|^\s*(SAFE|MEDIUM|RISK)\s*PICK/i.test(line.trim())){
+    if(/^\s*(SAFE|MEDIUM|RISK)\s*PICK/i.test(line.trim())){
+      flush();
       const kind = (line.match(/SAFE|MEDIUM|RISK/i)||[""])[0].toUpperCase();
       const div=document.createElement("div"); div.className="pickline "+kind;
       const tag=document.createElement("span"); tag.className="tag"; tag.textContent=kind; div.appendChild(tag);
-      const span=document.createElement("span"); span.textContent=line.trim().replace(/^[EGF]\)\s*/,"").replace(new RegExp("^"+kind+"\\s*PICK","i"),"").replace(/^[—–:.\s]+/,"").trim(); div.appendChild(span);
-      cur.appendChild(div);
+      const span=document.createElement("span"); span.textContent=line.trim().replace(/^\s*[A-Z]\)\s*/,"").replace(new RegExp("^"+kind+"\\s*PICK","i"),"").replace(/^[—–:.\s]+/,"").trim();
+      div.appendChild(span); cur.appendChild(div);
       return;
     }
-    const pre = cur.querySelector("pre") || (()=>{const p=document.createElement("pre"); cur.appendChild(p); return p;})();
-    pre.textContent += line + "\n";
+    if(!cur){ cur = mkBlock("Разбор"); }
+    buf.push(line);
   });
+  flush();
   if(!rep.children.length){
     const b=mkBlock("Ответ модели");
-    const pre=document.createElement("pre"); pre.textContent=text; b.appendChild(pre);
+    const d=document.createElement("div"); d.className="md"; d.innerHTML=md2html(text);
+    b.appendChild(d);
   }
   const add=document.createElement("button"); add.className="btn red"; add.style.margin="4px 0 12px";
   add.textContent="ДОБАВИТЬ В СТАВКИ";
@@ -761,8 +844,8 @@ function pushHist(text){
   const title = (text.match(/Шаг 0[^\n]*/i)||[""])[0];
   const teams = title.match(/([А-ЯЁA-Z][а-яёa-zА-ЯЁA-Z.-]+(?:\s+[А-ЯЁA-Z][а-яёa-zА-ЯЁA-Z.-]+)?)/g)||[];
   const safe = (text.match(/SAFE PICK[^Э]*/i)||[""])[0].slice(0,80);
-  S.hist.unshift({t: teams.slice(0,2).join(" — ")||"Матч", s: safe, ts: Date.now()});
-  S.hist = S.hist.slice(0,5);
+  S.hist.unshift({t: teams.slice(0,2).join(" — ")||"Матч", s: safe, ts: Date.now(), pr: extractPred(text), fin:null, res:null});
+  S.hist = S.hist.slice(0,20);
   save(); renderHist();
 }
 function renderHist(){
@@ -1092,9 +1175,9 @@ function pushHist(text){
   const title = (text.match(/Шаг 0[^\n]*/i)||[""])[0];
   const teams = title.match(/([А-ЯЁA-Z][а-яёa-zА-ЯЁA-Z.-]+(?:\s+[А-ЯЁA-Z][а-яёa-zА-ЯЁA-Z.-]+)?)/g)||[];
   const safe = (text.match(/SAFE PICK[^Э]*/i)||[""])[0].slice(0,80);
-  S.hist.unshift({t: teams.slice(0,2).join(" — ")||"Матч", s: safe, ts: Date.now(), txt: text});
-  S.hist = S.hist.slice(0,12);
-  save(); renderHist();
+  S.hist.unshift({t: teams.slice(0,2).join(" — ")||"Матч", s: safe, ts: Date.now(), txt: text, pr: extractPred(text), fin:null, res:null});
+  S.hist = S.hist.slice(0,20);
+  save(); renderHist(); if(typeof renderPreds==="function") renderPreds();
 }
 function openHist(i){
   const it = S.hist[i]; if(!it||!it.txt) return;
@@ -1285,6 +1368,106 @@ function runSplash(){
 
 refreshAdmin(); renderHist(); renderBets(); renderStats(); refreshCalcSeg(); renderCalcInit(); renderExpert(); renderReminders();
 renderDev(); renderPartners(); applyTheme(); startNetCheck(); runSplash();
+</script>
+<script>
+"use strict";
+/* ---------- шторка слева ---------- */
+(function(){
+  const dr=document.getElementById("drawer"),ov=document.getElementById("ovl"),bm=document.getElementById("btnMenu");
+  if(!dr||!bm||!ov) return;
+  const close=()=>{dr.classList.remove("on");ov.classList.remove("on");};
+  bm.addEventListener("click",()=>{dr.classList.add("on");ov.classList.add("on");});
+  ov.addEventListener("click",close);
+  dr.querySelectorAll("button[data-tab]").forEach(b=>b.addEventListener("click",()=>{
+    const tb=document.querySelector('nav.tabbar button[data-tab="'+b.dataset.tab+'"]');
+    if(tb) tb.click();
+    close();
+  }));
+  document.addEventListener("keydown",e=>{ if(e.key==="Escape") close(); });
+})();
+/* ---------- прогнозы Этапа 3 ---------- */
+function fmtP(v){ return (typeof v==="number"&&isFinite(v))? String(Math.round(v*10)/10).replace(".",",")+"%" : "—"; }
+function extractPred(text){
+  try{
+    const m3 = text.search(/Этап 3|ЭТАП 3/i);
+    const seg = m3>=0 ? text.slice(m3, m3+3500) : "";
+    const grab = re => {
+      const m=seg.match(re); if(!m) return null;
+      const a=parseFloat(String(m[1]).replace(",",".")); if(isNaN(a)) return null;
+      if(m[2]){ const b=parseFloat(String(m[2]).replace(",",".")); if(!isNaN(b)) return (a+b)/2; }
+      return a;
+    };
+    const reP=/П1[^0-9]{0,20}?([0-9]{1,3}(?:[.,][0-9])?)(?:\s*[—–-]\s*([0-9]{1,3}))?(\s*%)?/;
+    const reX=/\bX\b[^0-9]{0,20}?([0-9]{1,3}(?:[.,][0-9])?)(?:\s*[—–-]\s*([0-9]{1,3}))?(\s*%)?/;
+    const re2=/П2[^0-9]{0,20}?([0-9]{1,3}(?:[.,][0-9])?)(?:\s*[—–-]\s*([0-9]{1,3}))?(\s*%)?/;
+    const p1=grab(reP), px=grab(reX), p2=grab(re2);
+    if(p1===null&&p2===null) return null;
+    return {p1:p1,x:px,p2:p2};
+  }catch(e){ return null; }
+}
+function renderPreds(){
+  const list=document.getElementById("predList"),tiles=document.getElementById("predTiles");
+  if(!list||!tiles) return;
+  const items=S.hist.filter(it=>it&&it.pr);
+  let ok=0,no=0,done=0;
+  items.forEach(it=>{ if(it.res==="ok")ok++; if(it.res==="no")no++; if(it.res)done++; });
+  tiles.innerHTML="";
+  [["Прогнозов",items.length,""],["Угадано",ok,"good"],["Мимо",no,"bad"],["Точность",done?Math.round(ok/done*100)+"%":"—",""]].forEach(r=>{
+    const d=document.createElement("div"); d.className="tile"+(r[2]?" "+r[2]:"");
+    const b=document.createElement("b"); b.textContent=String(r[1]); d.appendChild(b);
+    const s=document.createElement("span"); s.textContent=r[0]; d.appendChild(s); tiles.appendChild(d);
+  });
+  list.innerHTML="";
+  if(!items.length){
+    const p=document.createElement("small"); p.style.color="var(--muted)";
+    p.textContent="Прогнозов пока нет — запустите разбор, вероятности П1/Х/П2 из Этапа 3 появятся здесь"; list.appendChild(p); return;
+  }
+  items.forEach(it=>{
+    const h=S.hist.indexOf(it);
+    const d=document.createElement("div"); d.className="hist";
+    const l=document.createElement("div");
+    const b=document.createElement("b"); b.textContent=it.t||"Матч"; l.appendChild(b);
+    const probs=[];
+    if(it.pr.p1!==null)probs.push("П1 "+fmtP(it.pr.p1));
+    if(it.pr.x!==null)probs.push("X "+fmtP(it.pr.x));
+    if(it.pr.p2!==null)probs.push("П2 "+fmtP(it.pr.p2));
+    const sm=document.createElement("small"); sm.textContent=probs.join(" · ")||"вероятности не распознаны"; l.appendChild(sm);
+    if(it.res){
+      const st=document.createElement("small");
+      st.style.color = it.res==="ok"?"var(--green)":"var(--red)";
+      st.textContent=(it.res==="ok"?"✓ прогноз угадан":"✗ прогноз не угадан")+(it.fin?(" · счёт "+it.fin):"");
+      l.appendChild(st);
+    }
+    d.appendChild(l);
+    if(!it.res){
+      const row=document.createElement("div"); row.style.display="flex"; row.style.gap="8px"; row.style.marginTop="6px";
+      const inp=document.createElement("input"); inp.placeholder="Финальный счёт, напр. 2:1"; inp.style.flex="1"; inp.style.padding="8px 10px"; inp.style.border="1px solid var(--line)"; inp.style.borderRadius="10px";
+      const btn=document.createElement("button"); btn.className="btn"; btn.textContent="Проверить";
+      btn.addEventListener("click",()=>applyPredResult(h,inp.value));
+      row.appendChild(inp); row.appendChild(btn); d.appendChild(row);
+    } else {
+      const rb=document.createElement("button"); rb.className="btn ghost"; rb.style.marginTop="6px"; rb.textContent="Изменить результат";
+      rb.addEventListener("click",()=>{ it.res=null; save(); renderPreds(); });
+      d.appendChild(rb);
+    }
+    list.appendChild(d);
+  });
+}
+function applyPredResult(idx,val){
+  const it=S.hist[idx]; if(!it||!it.pr) return;
+  const m=val.trim().match(/^\s*(\d{1,2})\s*[:\-—–]\s*(\d{1,2})\s*$/);
+  if(!m){ toast("Введите счёт в формате 2:1"); return; }
+  const hg=+m[1], ag=+m[2];
+  const actual = hg>ag?"П1":(hg===ag?"X":"П2");
+  const cand=[["П1",it.pr.p1],["X",it.pr.x],["П2",it.pr.p2]].filter(c=>c[1]!==null);
+  cand.sort((p,q)=>q[1]-p[1]);
+  const top=cand.length?cand[0][0]:null;
+  it.fin=hg+":"+ag;
+  it.res=(top===actual)?"ok":"no";
+  save(); renderPreds();
+  toast(it.res==="ok"?"Прогноз угадан ✔ ("+actual+")":"Прогноз не угадан — исход "+actual);
+}
+renderPreds();
 </script>
 </body>
 </html>
