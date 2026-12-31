@@ -39,7 +39,7 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
 
-    private static final String BUILD_TAG = "сборка 31.12.2";
+    private static final String BUILD_TAG = "сборка 31.12.3";
 
     private static final boolean isServerHiccup(int code) {
         return code == 502 || code == 503 || code == 504;
@@ -242,12 +242,11 @@ public class MainActivity extends Activity {
 
     private class NativeBridge {
 
-        // Реестр скриншотов: id -> {mime, b64, uploaded("1"/"0"), fileId}.
-        // Основной путь — настоящий multipart-аплоад в POST /v1/files с
-        // purpose="general" (как требует документация GigaChat), а в чат-запросе
-        // картинка передаётся полем attachments с id файла из хранилища.
-        // Если загрузка не удалась — fallback на data-URI внутри тела запроса.
+        // Локальные скриншоты: id -> {mime, base64}. Используются только как
+        // fallback, если реальный аплоад в GigaChat не удался.
         private final Map<String, String[]> pendingImages = new HashMap<String, String[]>();
+        // Соответствие: локальный id -> реальный fileId в хранилище GigaChat.
+        private final Map<String, String> realFileId = new HashMap<String, String>();
         private int imgCounter = 0;
 
         private Resp doOnce(String url, String method, String headersJson,
@@ -309,205 +308,34 @@ public class MainActivity extends Activity {
             return r;
         }
 
-        // Multipart-загрузка файла в хранилище GigaChat (purpose="general").
-        private Resp uploadOnce(String url, String token, byte[] fileBytes,
-                                String mime) throws Exception {
-            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        // Fallback: подмена локальных id скриншотов на data-URI.
+        private String substituteImages(String body) {
+            if (body == null) return body;
+            if (!body.contains("dbimg_")) return body;
+            String result = body;
+            for (Map.Entry<String, String[]> e : pendingImages.entrySet()) {
+                String id = e.getKey();
+                String mime = e.getValue()[0];
+                String b64 = e.getValue()[1];
+                String uri = "data:" + mime + ";base64," + b64;
 
-            if (conn instanceof javax.net.ssl.HttpsURLConnection) {
-                trustAll((javax.net.ssl.HttpsURLConnection) conn);
+                result = result.replace("{\"id\":\"" + id + "\"}", "{\"url\":\"" + uri + "\"}");
+                result = result.replace("{ \"id\": \"" + id + "\" }", "{ \"url\": \"" + uri + "\" }");
+                result = result.replace("\"" + id + "\"", "\"" + uri + "\"");
             }
-
-            conn.setConnectTimeout(20000);
-            conn.setReadTimeout(60000);
-            conn.setRequestMethod("POST");
-            conn.setRequestProperty("User-Agent", "DenOneBetAI/1.0 (Android)");
-            conn.setRequestProperty("Authorization", token);
-            conn.setRequestProperty("Accept", "application/json");
-
-            String boundary = "----DenOneBet" + System.currentTimeMillis();
-            conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
-
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            bos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
-            bos.write(("Content-Disposition: form-data; name=\"file\"; filename=\"screenshot.jpg\"\r\n")
-                    .getBytes(StandardCharsets.UTF_8));
-            bos.write(("Content-Type: " + mime + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-            bos.write(fileBytes);
-            bos.write(("\r\n--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
-            bos.write("Content-Disposition: form-data; name=\"purpose\"\r\n\r\n".getBytes(StandardCharsets.UTF_8));
-            bos.write("general\r\n".getBytes(StandardCharsets.UTF_8));
-            bos.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
-
-            byte[] data = bos.toByteArray();
-            conn.setDoOutput(true);
-            conn.setFixedLengthStreamingMode(data.length);
-            OutputStream os = conn.getOutputStream();
-            os.write(data);
-            os.flush();
-            os.close();
-
-            int code = conn.getResponseCode();
-            InputStream is = null;
-            try { is = conn.getInputStream(); } catch (Exception ignored) {
-                is = conn.getErrorStream();
-            }
-            String text = is == null ? "" : readStream(is);
-            conn.disconnect();
-
-            Resp r = new Resp();
-            r.code = code;
-            r.text = text;
-            return r;
+            return result;
         }
 
-        private byte[] compressImage(byte[] src, int maxSide, int quality) {
+        // Главная правка 31.12.3: картинка уходит в поле attachments уровня
+        // сообщения, как в документации GigaChat:
+        //   {"role":"user","content":"текст","attachments":["<file_id>"]}
+        private String transformBody(String body) {
             try {
-                BitmapFactory.Options opts = new BitmapFactory.Options();
-                opts.inJustDecodeBounds = true;
-                BitmapFactory.decodeByteArray(src, 0, src.length, opts);
-                int w = opts.outWidth;
-                int h = opts.outHeight;
-                if (w <= 0 || h <= 0) return null;
-                int sample = 1;
-                int maxWH = Math.max(w, h);
-                while (maxWH / sample > maxSide * 2) sample *= 2;
-                BitmapFactory.Options o2 = new BitmapFactory.Options();
-                o2.inSampleSize = sample;
-                Bitmap bmp = BitmapFactory.decodeByteArray(src, 0, src.length, o2);
-                if (bmp == null) return null;
-                int bw = bmp.getWidth();
-                int bh = bmp.getHeight();
-                float scale = Math.min(1f, (float) maxSide / Math.max(bw, bh));
-                if (scale < 1f) {
-                    Bitmap sc = Bitmap.createScaledBitmap(bmp,
-                            Math.round(bw * scale), Math.round(bh * scale), true);
-                    if (sc != bmp) bmp.recycle();
-                    bmp = sc;
-                }
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                bmp.compress(Bitmap.CompressFormat.JPEG, quality, bos);
-                bmp.recycle();
-                return bos.toByteArray();
-            } catch (Exception e) {
-                return null;
-            }
-        }
-
-        // Приём скриншота из JS. Сжимает картинку и грузит её в хранилище
-        // GigaChat (purpose="general"). Возвращает JSON с id файла — JS кладёт
-        // его в image_url.url, а transformBody потом превращает в attachments.
-        @JavascriptInterface
-        public String uploadFile(String url, String auth, String dataUrl) {
-            try {
-                String b64 = dataUrl == null ? "" : dataUrl;
-                String mime = "image/jpeg";
-                if (b64.startsWith("data:")) {
-                    int semi = b64.indexOf(';');
-                    int comma = b64.indexOf(',');
-                    if (semi > 0 && semi < b64.length()) mime = b64.substring(5, semi);
-                    if (comma >= 0) b64 = b64.substring(comma + 1);
-                }
-                if (b64.isEmpty()) {
-                    return "{\"error\":" + JSONObject.quote("Пустой скриншот") + "}";
-                }
-
-                byte[] raw;
-                try {
-                    raw = Base64.decode(b64, Base64.DEFAULT);
-                } catch (Exception e) {
-                    return "{\"error\":" + JSONObject.quote("Скриншот не декодируется (base64)") + "}";
-                }
-
-                byte[] compressed = compressImage(raw, 1280, 70);
-                byte[] toUpload = raw;
-                String storedB64 = b64;
-                if (compressed != null && compressed.length < raw.length) {
-                    toUpload = compressed;
-                    storedB64 = Base64.encodeToString(compressed, Base64.NO_WRAP);
-                }
-                writeDiagFile(BUILD_TAG + "\nСКРИНШОТ ПРИНЯТ: " + b64.length()
-                        + " симв. base64 -> СЖАТО: " + storedB64.length()
-                        + " симв. base64 (тип " + mime + ")\n");
-
-                String token = auth == null ? "" : auth.trim();
-                if (!token.isEmpty() && !token.startsWith("Bearer ")) {
-                    token = "Bearer " + token;
-                }
-
-                if (token.isEmpty()) {
-                    return registerLocal(mime, storedB64, "нет токена");
-                }
-
-                String up1 = "https://api.giga.chat/v1/files";
-                String up2 = "https://gigachat.devices.sberbank.ru/api/v1/files";
-                String[] urls = new String[]{up1, up2};
-                StringBuilder upLog = new StringBuilder();
-                for (int i = 0; i < urls.length; i++) {
-                    try {
-                        Resp r = uploadOnce(urls[i], token, toUpload, mime);
-                        upLog.append("АПЛОД ").append(i + 1).append(": ").append(urls[i])
-                                .append(" -> код ").append(r.code)
-                                .append(" | ").append(shorten(r.text, 300)).append("\n");
-                        if (r.code < 300) {
-                            String fileId = "";
-                            try {
-                                JSONObject fo = new JSONObject(r.text);
-                                fileId = fo.optString("id", "");
-                            } catch (Exception ignored) {}
-                            if (fileId.isEmpty()) {
-                                upLog.append("  в ответе нет id, пробуем дальше\n");
-                                continue;
-                            }
-                            pendingImages.put(fileId, new String[]{mime, storedB64, "1", fileId});
-                            writeDiagFile(BUILD_TAG + "\nФАЙЛ ЗАГРУЖЕН: " + urls[i]
-                                    + "\nfileId: " + fileId + "\n" + upLog);
-                            return r.text;
-                        }
-                    } catch (Exception e) {
-                        upLog.append("АПЛОД ").append(i + 1).append(": ").append(urls[i])
-                                .append(" -> исключение ").append(e.getMessage()).append("\n");
-                    }
-                }
-                return registerLocal(mime, storedB64,
-                        "аплоад не удался:\n" + upLog);
-            } catch (Exception e) {
-                String msg = e.getMessage() == null ? "upload error" : e.getMessage();
-                writeDiagFile(BUILD_TAG + "\nСКРИНШОТ — ИСКЛЮЧЕНИЕ: " + msg + "\n");
-                return "{\"error\":" + JSONObject.quote(msg + " [" + BUILD_TAG + "]") + "}";
-            }
-        }
-
-        // Fallback: картинка остаётся локально и уйдёт data-URI (старый путь).
-        private String registerLocal(String mime, String b64, String reason) {
-            String id = "dbimg_" + (++imgCounter);
-            pendingImages.put(id, new String[]{mime, b64, "0", id});
-            writeDiagFile(BUILD_TAG + "\nАПЛОД НЕ УДАЛСЯ (" + reason
-                    + ") — fallback на data-URI: " + id
-                    + " (" + b64.length() + " симв. base64)\n");
-            try {
-                JSONObject out = new JSONObject();
-                out.put("id", id);
-                out.put("object", "file");
-                out.put("filename", "screenshot.jpg");
-                out.put("size", b64.length() * 3 / 4);
-                out.put("created_at", System.currentTimeMillis() / 1000);
-                return out.toString();
-            } catch (Exception e) {
-                return "{\"id\":\"" + id + "\",\"object\":\"file\"}";
-            }
-        }
-
-        // Превращает сообщения с картинкой в формат документации GigaChat:
-        // content становится строкой-текстом, картинка уходит в attachments.
-        // Если файл в хранилище не попал — fallback на data-URI внутри content.
-        private String transformBody(String s) {
-            try {
-                Object o = new JSONTokener(s).nextValue();
-                if (!(o instanceof JSONObject)) return s;
+                Object o = new JSONTokener(body).nextValue();
+                if (!(o instanceof JSONObject)) return null;
                 JSONObject root = (JSONObject) o;
                 Object msgsObj = root.opt("messages");
-                if (!(msgsObj instanceof JSONArray)) return s;
+                if (!(msgsObj instanceof JSONArray)) return null;
                 JSONArray msgs = (JSONArray) msgsObj;
                 boolean changed = false;
                 for (int i = 0; i < msgs.length(); i++) {
@@ -518,59 +346,42 @@ public class MainActivity extends Activity {
                     if (!(cObj instanceof JSONArray)) continue;
                     JSONArray parts = (JSONArray) cObj;
                     StringBuilder sbText = new StringBuilder();
-                    String imgId = null;
+                    String localImgId = null;
                     for (int j = 0; j < parts.length(); j++) {
                         Object p = parts.opt(j);
-                        if (!(p instanceof JSONObject)) continue;
-                        JSONObject pj = (JSONObject) p;
-                        if ("text".equalsIgnoreCase(pj.optString("type"))) {
-                            if (sbText.length() > 0) sbText.append("\n");
-                            sbText.append(pj.optString("text", ""));
-                        } else if ("image_url".equalsIgnoreCase(pj.optString("type"))) {
-                            Object iu = pj.opt("image_url");
-                            if (iu instanceof JSONObject) {
-                                String u = ((JSONObject) iu).optString("url", "");
-                                if (u.startsWith("dbimg_")) imgId = u;
+                        if (p instanceof JSONObject) {
+                            JSONObject pj = (JSONObject) p;
+                            if ("text".equalsIgnoreCase(pj.optString("type"))) {
+                                if (sbText.length() > 0) sbText.append("\n");
+                                sbText.append(pj.optString("text", ""));
+                            } else if ("image_url".equalsIgnoreCase(pj.optString("type"))) {
+                                Object iu = pj.opt("image_url");
+                                String u = iu instanceof JSONObject
+                                        ? ((JSONObject) iu).optString("url", "")
+                                        : String.valueOf(iu);
+                                if (u.startsWith("dbimg_")) localImgId = u;
                             }
                         }
                     }
-                    if (imgId == null) continue;
-                    String[] rec = pendingImages.get(imgId);
-                    if (rec != null && "1".equals(rec[2])) {
-                        m.put("content", sbText.toString());
-                        JSONArray att = new JSONArray();
-                        att.put(rec[3]);
-                        m.put("attachments", att);
-                        writeDiagFile(BUILD_TAG + "\nКАРТИНКА ПОЙДЁТ ЧЕРЕЗ attachments: "
-                                + imgId + " -> " + rec[3] + "\n");
-                    } else if (rec != null) {
-                        JSONArray newParts = new JSONArray();
-                        for (int j = 0; j < parts.length(); j++) {
-                            Object p = parts.opt(j);
-                            if (p instanceof JSONObject
-                                    && "image_url".equalsIgnoreCase(((JSONObject) p).optString("type"))) {
-                                JSONObject np = new JSONObject();
-                                np.put("type", "image_url");
-                                JSONObject iu = new JSONObject();
-                                iu.put("url", "data:" + rec[0] + ";base64," + rec[1]);
-                                np.put("image_url", iu);
-                                newParts.put(np);
-                            } else {
-                                newParts.put(p);
-                            }
+                    if (localImgId != null) {
+                        String real = realFileId.get(localImgId);
+                        if (real != null && !real.isEmpty()) {
+                            m.put("content", sbText.toString());
+                            JSONArray att = new JSONArray();
+                            att.put(real);
+                            m.put("attachments", att);
+                            changed = true;
+                            writeDiagFile(BUILD_TAG + "\nКАРТИНКА ЧЕРЕЗ attachments: "
+                                    + localImgId + " -> " + real + "\n");
                         }
-                        m.put("content", newParts);
-                        writeDiagFile(BUILD_TAG + "\nFALLBACK: data-URI для " + imgId + "\n");
-                    } else {
-                        m.put("content", sbText.toString());
-                        writeDiagFile(BUILD_TAG + "\nВНИМАНИЕ: id " + imgId
-                                + " не найден в реестре — картинка потеряна\n");
+                        // если real == null — оставляем image_url как есть,
+                        // сработает fallback-подмена на data-URI
                     }
-                    changed = true;
                 }
-                return changed ? root.toString() : s;
+                return changed ? root.toString() : null;
             } catch (Exception e) {
-                return s;
+                writeDiagFile(BUILD_TAG + "\nTRANSFORM ОШИБКА: " + e.getMessage() + "\n");
+                return null;
             }
         }
 
@@ -602,12 +413,22 @@ public class MainActivity extends Activity {
                 if (willSendBody && isGigaApi) {
                     String norm = normalizeJson(baseBody);
                     if (norm != null) baseBody = norm;
-                    baseBody = transformBody(baseBody);
-                    String valid = normalizeJson(baseBody) != null ? "JSON валиден" : "JSON НЕВАЛИДЕН";
+                    String t = transformBody(baseBody);
+                    if (t != null) baseBody = t;
+                    baseBody = substituteImages(baseBody);
+
+                    // Диагностика финального тела
+                    String valid = "НЕВАЛИДЕН";
+                    try {
+                        new JSONTokener(baseBody).nextValue();
+                        valid = "валиден";
+                    } catch (Exception ignored) {}
                     writeDiagFile(BUILD_TAG + "\nФИНАЛЬНОЕ ТЕЛО: длина=" + baseBody.length()
-                            + " символов, " + valid
-                            + "\nНачало: " + shorten(baseBody, 120)
-                            + "\nКонец: " + shortenEnd(baseBody, 120) + "\n");
+                            + " символов, JSON " + valid
+                            + "\nНачало: " + shorten(baseBody, 300)
+                            + "\nКонец: " + (baseBody.length() > 300
+                                ? "...(начало обрезано)" + baseBody.substring(baseBody.length() - 300)
+                                : baseBody) + "\n");
                 }
 
                 String canon = url;
@@ -618,7 +439,7 @@ public class MainActivity extends Activity {
 
                 List<String[]> attempts = new ArrayList<String[]>();
                 if (willSendBody && isGigaApi) {
-                    String ct = "application/json; charset=UTF-8";
+                    String ct = "application/json";
                     attempts.add(new String[]{url, baseBody, ct, "шлюз, как есть"});
                     attempts.add(new String[]{url, asciiEscape(baseBody), ct, "шлюз, ASCII"});
                     if (!canon.equals(url)) {
@@ -646,7 +467,8 @@ public class MainActivity extends Activity {
                             if (last.code < 300) {
                                 writeDiagFile(BUILD_TAG + "\nУСПЕХ на попытке: " + v[3]
                                         + "\nАдрес: " + v[0]
-                                        + "\nТело (отправлено): длина=" + v[1].length()
+                                        + "\nТело (отправлено): длина="
+                                        + (v[1] == null ? 0 : v[1].length())
                                         + "\n" + attemptLog);
                                 JSONObject out = new JSONObject();
                                 out.put("status", last.code);
@@ -706,6 +528,140 @@ public class MainActivity extends Activity {
             }
         }
 
+        // Приём скриншота из JS: сжатие + реальный аплоад в /v1/files.
+        @JavascriptInterface
+        public String uploadFile(String url, String auth, String dataUrl) {
+            try {
+                String b64 = dataUrl == null ? "" : dataUrl;
+                String mime = "image/jpeg";
+                if (b64.startsWith("data:")) {
+                    int semi = b64.indexOf(';');
+                    int comma = b64.indexOf(',');
+                    if (semi > 0 && semi < b64.length()) mime = b64.substring(5, semi);
+                    if (comma >= 0) b64 = b64.substring(comma + 1);
+                }
+                if (b64.isEmpty()) {
+                    return "{\"error\":" + JSONObject.quote("Пустой скриншот") + "}";
+                }
+
+                // Сжатие: длинная сторона 1280 px, JPEG качество 70
+                String newB64 = b64;
+                try {
+                    byte[] raw = Base64.decode(b64, Base64.DEFAULT);
+                    Bitmap bmp = BitmapFactory.decodeByteArray(raw, 0, raw.length);
+                    if (bmp != null) {
+                        int maxSide = Math.max(bmp.getWidth(), bmp.getHeight());
+                        double scale = maxSide > 1280 ? 1280.0 / maxSide : 1.0;
+                        if (scale < 1.0) {
+                            bmp = Bitmap.createScaledBitmap(bmp,
+                                    Math.max(1, (int) (bmp.getWidth() * scale)),
+                                    Math.max(1, (int) (bmp.getHeight() * scale)), true);
+                        }
+                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 70, bos);
+                        byte[] jpg = bos.toByteArray();
+                        newB64 = Base64.encodeToString(jpg, Base64.NO_WRAP);
+                    }
+                } catch (Exception ignored) {}
+
+                String id = "dbimg_" + (++imgCounter);
+                pendingImages.put(id, new String[]{mime, newB64});
+
+                writeDiagFile(BUILD_TAG + "\nСКРИНШОТ ПРИНЯТ: " + b64.length()
+                        + " симв. base64 -> СЖАТО: " + newB64.length()
+                        + " симв. base64 (тип " + mime + ")\n");
+
+                // Реальная загрузка в хранилище GigaChat
+                String fid = tryUploadFile(auth, newB64);
+                if (fid != null) {
+                    realFileId.put(id, fid);
+                    writeDiagFile(BUILD_TAG + "\nФАЙЛ ЗАГРУЖЕН: " + fid + "\n");
+                } else {
+                    writeDiagFile(BUILD_TAG + "\nАПЛОД НЕ УДАЛСЯ — будет fallback data-URI\n");
+                }
+
+                JSONObject out = new JSONObject();
+                out.put("id", id);
+                out.put("object", "file");
+                out.put("filename", "screenshot.jpg");
+                out.put("size", newB64.length() * 3 / 4);
+                out.put("created_at", System.currentTimeMillis() / 1000);
+                return out.toString();
+            } catch (Exception e) {
+                String msg = e.getMessage() == null ? "upload error" : e.getMessage();
+                writeDiagFile(BUILD_TAG + "\nСКРИНШОТ — ИСКЛЮЧЕНИЕ: " + msg + "\n");
+                return "{\"error\":" + JSONObject.quote(msg + " [" + BUILD_TAG + "]") + "}";
+            }
+        }
+
+        // Multipart-загрузка файла в GigaChat: purpose=general (обязательное
+        // значение по документации), файл — binary-часть.
+        private String tryUploadFile(String auth, String b64) {
+            String[] urls = {
+                "https://api.giga.chat/v1/files",
+                "https://gigachat.devices.sberbank.ru/api/v1/files"
+            };
+            for (String u : urls) {
+                try {
+                    byte[] fileBytes = Base64.decode(b64, Base64.DEFAULT);
+                    String boundary = "----dbboundary" + System.currentTimeMillis();
+                    ByteArrayOutputStream body = new ByteArrayOutputStream();
+                    body.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+                    body.write("Content-Disposition: form-data; name=\"purpose\"\r\n\r\n"
+                            .getBytes(StandardCharsets.UTF_8));
+                    body.write("general\r\n".getBytes(StandardCharsets.UTF_8));
+                    body.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+                    body.write(("Content-Disposition: form-data; name=\"file\"; filename=\"screenshot.jpg\"\r\n")
+                            .getBytes(StandardCharsets.UTF_8));
+                    body.write("Content-Type: image/jpeg\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+                    body.write(fileBytes);
+                    body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+
+                    HttpURLConnection conn = (HttpURLConnection) new URL(u).openConnection();
+                    if (conn instanceof javax.net.ssl.HttpsURLConnection) {
+                        trustAll((javax.net.ssl.HttpsURLConnection) conn);
+                    }
+                    conn.setConnectTimeout(20000);
+                    conn.setReadTimeout(60000);
+                    conn.setRequestMethod("POST");
+                    conn.setRequestProperty("User-Agent", "DenOneBetAI/1.0 (Android)");
+                    if (auth != null && !auth.isEmpty()) {
+                        conn.setRequestProperty("Authorization", auth.startsWith("Bearer")
+                                ? auth : "Bearer " + auth);
+                    }
+                    conn.setRequestProperty("Accept", "application/json");
+                    conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+                    conn.setDoOutput(true);
+                    byte[] data = body.toByteArray();
+                    conn.setFixedLengthStreamingMode(data.length);
+                    OutputStream os = conn.getOutputStream();
+                    os.write(data);
+                    os.flush();
+                    os.close();
+
+                    int code = conn.getResponseCode();
+                    InputStream is = null;
+                    try { is = conn.getInputStream(); } catch (Exception ignored) {
+                        is = conn.getErrorStream();
+                    }
+                    String text = is == null ? "" : readStream(is);
+                    conn.disconnect();
+
+                    writeDiagFile(BUILD_TAG + "\nАПЛОД: " + u
+                            + " -> код " + code + " | ответ: " + shorten(text, 400) + "\n");
+                    if (code < 300) {
+                        JSONObject o = new JSONObject(text);
+                        String fid = o.optString("id", "");
+                        if (!fid.isEmpty()) return fid;
+                    }
+                } catch (Exception e) {
+                    writeDiagFile(BUILD_TAG + "\nАПЛОД исключение на " + u
+                            + ": " + e.getMessage() + "\n");
+                }
+            }
+            return null;
+        }
+
         private String asciiEscape(String s) {
             if (s == null) return null;
             StringBuilder sb = new StringBuilder(s.length() + 32);
@@ -723,11 +679,6 @@ public class MainActivity extends Activity {
         private String shorten(String s, int max) {
             if (s == null) return "";
             return s.length() <= max ? s : s.substring(0, max) + "...(обрезано)";
-        }
-
-        private String shortenEnd(String s, int max) {
-            if (s == null) return "";
-            return s.length() <= max ? s : "...(начало обрезано)" + s.substring(s.length() - max);
         }
 
         private String normalizeJson(String s) {
