@@ -176,6 +176,33 @@ nav.tabbar{display:none!important}
 .md table{border-collapse:collapse;margin:6px 0;width:100%;font-size:13px}
 .md td,.md th{border:1px solid var(--line);padding:4px 6px;text-align:left}
 .md a{color:#e10038;word-break:break-all}
+
+/* ---------- 31.12.10: сводка, график, фильтры ---------- */
+.predbar{display:flex;align-items:center;gap:8px;margin:5px 0}
+.predbar .lab{width:34px;font-weight:700;font-size:13.5px;flex-shrink:0}
+.predbar .trk{flex:1;height:10px;background:var(--line);border-radius:6px;overflow:hidden}
+.predbar .trk i{display:block;height:100%;background:var(--muted);border-radius:6px}
+.predbar.best .trk i{background:var(--green)}
+.predbar.best .lab{color:var(--green)}
+.predbar .pv{font-size:12.5px;color:var(--muted);min-width:42px;text-align:right}
+.pstar{font-size:11.5px;color:var(--green);font-weight:700;white-space:nowrap}
+.mktrow{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);font-size:13.5px;flex-wrap:wrap}
+.mktrow:last-child{border-bottom:none}
+.mktrow .grow{flex:1;min-width:110px}
+.mktrow b.pct{color:var(--green)}
+.mkchip{font-size:11px;font-weight:700;background:rgba(16,163,74,.14);color:var(--green);border-radius:6px;padding:2px 7px;white-space:nowrap}
+.bankchart{margin-top:12px}
+.bankchart svg{width:100%;height:150px;display:block}
+.histbar{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.histbar input{flex:1;min-width:110px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;font-size:14.5px;background:var(--card);color:var(--text)}
+.histbar button{padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:transparent;font-size:12.5px;font-weight:600;color:var(--muted)}
+.histbar button.on{background:var(--text);color:var(--card);border-color:var(--text)}
+.btnrow{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;margin-top:6px}
+.mini{padding:6px 10px;font-size:12.5px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--text)}
+.mini.danger{color:var(--red);border-color:var(--red)}
+.mini.warn{color:#8a3b00;border-color:#c77b1e}
+.st .btn.push.on{background:var(--text);color:var(--card);border-color:var(--text)}
+.mkt-na{color:var(--muted);font-size:12px}
 </style>
 </head>
 <body>
@@ -246,6 +273,13 @@ nav.tabbar{display:none!important}
 
   <div class="card">
     <b style="font-size:15px;color:var(--muted);letter-spacing:.4px">ПОСЛЕДНИЕ РАЗБОРЫ</b>
+    <div class="histbar">
+      <input type="text" id="histSearch" placeholder="Поиск по командам…">
+      <button type="button" data-hf="all" class="on">Все</button>
+      <button type="button" data-hf="SAFE">SAFE</button>
+      <button type="button" data-hf="MEDIUM">MEDIUM</button>
+      <button type="button" data-hf="RISK">RISK</button>
+    </div>
     <div id="histList" style="margin-top:6px"></div>
   </div>
 </section>
@@ -299,6 +333,11 @@ nav.tabbar{display:none!important}
     <div id="predList"></div>
 </div>
 <div class="card">
+    <h3>Динамика банка</h3>
+    <p class="hint">Линия накопленной прибыли по закрытым ставкам: указывайте суммы в трекере — график построится сам.</p>
+    <div class="bankchart" id="bankChart"></div>
+  </div>
+<div class="card">
     <p class="hint">Укажите сумму ставки — прибыль и ROI посчитаются автоматически. Возраст ставки считается от момента добавления в трекер.</p>
     <div id="statList"></div>
     <button class="btn ghost" id="btnResetStats" style="margin-top:12px">Обнулить статистику</button>
@@ -328,6 +367,7 @@ nav.tabbar{display:none!important}
     </label>
     <button class="btn red" id="btnBankCalc" style="margin-top:14px">Рассчитать ставку</button>
     <div id="bankOut" style="margin-top:12px"></div>
+    <button class="btn ghost" id="btnCalcToBets" style="display:none;margin-top:10px">Добавить ставку в трекер</button>
   </div>
   <div class="warn"><b>Помните:</b> ни один калькулятор не гарантирует выигрыш. Любая стратегия работает только при честной оценке вероятностей и дисциплине.</div>
 </section>
@@ -393,6 +433,12 @@ nav.tabbar{display:none!important}
   <div class="card">
     <b style="font-size:16px">Оформление</b>
     <button class="btn ghost" id="btnTheme" style="margin-top:10px">Тёмная тема: выкл</button>
+  </div>
+  <div class="card">
+    <b style="font-size:16px">Резервная копия</b>
+    <p class="hint">Файл содержит разборы, ставки, статистику, партнёров и настройки AI (включая ключ API). Храните его в надёжном месте.</p>
+    <button class="btn red" id="btnBakSave" style="margin-top:10px">Скачать бэкап</button>
+    <label class="btn ghost" style="display:block;text-align:center;margin-top:8px;cursor:pointer">Восстановить из файла<input type="file" id="bakFile" accept=".json,.txt" style="display:none"></label>
   </div>
   <div class="card">
     <b style="font-size:16px">Партнёры</b>
@@ -824,6 +870,42 @@ function renderReport(text){
     const d=document.createElement("div"); d.className="md"; d.innerHTML=md2html(text);
     b.appendChild(d);
   }
+  try{
+    const pr=extractPred(text), mk=extractMarkets(text);
+    if(pr&&(pr.p1!==null||pr.p2!==null)){
+      const box=document.createElement("div"); box.className="block";
+      const h3=document.createElement("h3"); h3.textContent="Сводка прогнозов"; box.appendChild(h3);
+      const all=[pr.p1,pr.x,pr.p2].filter(x=>x!==null);
+      const best=all.length?["П1",pr.p1,"X",pr.x,"П2",pr.p2].reduce((m,v,i)=>(v!==null&&(m===null||v>pr[m]))?["П1","X","П2"][Math.floor(i/2)]:m,null):null;
+      [["П1",pr.p1],["X",pr.x],["П2",pr.p2]].forEach(pair=>{
+        const lab=pair[0], v=pair[1];
+        if(v===null||v===undefined) return;
+        const row=document.createElement("div");
+        row.className="predbar"+(lab===best?" best":"");
+        const la=document.createElement("span"); la.className="lab"; la.textContent=lab;
+        const tr=document.createElement("span"); tr.className="trk";
+        const ii=document.createElement("i"); ii.style.width=Math.min(100,Math.max(0,v))+"%"; tr.appendChild(ii);
+        const pv=document.createElement("span"); pv.className="pv"; pv.textContent=fmtP(v);
+        if(lab===best){ const chp=document.createElement("span"); chp.className="pstar"; chp.textContent="★ прогноз"; pv.textContent=""; pv.appendChild(chp); }
+        row.appendChild(la); row.appendChild(tr); row.appendChild(pv);
+        box.appendChild(row);
+      });
+      if(mk.length){
+        const tb=document.createElement("div"); tb.style.marginTop="10px";
+        const cap=document.createElement("b"); cap.style.fontSize="13.5px"; cap.textContent="Рынки с наибольшей вероятностью"; tb.appendChild(cap);
+        mk.forEach((m,mi)=>{
+          const r=document.createElement("div"); r.className="mktrow";
+          const g=document.createElement("span"); g.className="grow"; g.textContent=m.name;
+          const v=document.createElement("b"); v.className="pct"; v.textContent=fmtP(m.pct);
+          r.appendChild(g); r.appendChild(v);
+          if(mi===0){ const ch=document.createElement("span"); ch.className="mkchip"; ch.textContent="★ прогноз"; r.appendChild(ch); }
+          tb.appendChild(r);
+        });
+        box.appendChild(tb);
+      }
+      rep.appendChild(box);
+    }
+  }catch(e){}
   const add=document.createElement("button"); add.className="btn red"; add.style.margin="4px 0 12px";
   add.textContent="ДОБАВИТЬ В СТАВКИ";
   add.addEventListener("click", ()=>addPicksFromReport());
@@ -852,28 +934,43 @@ function pushHist(text){
   let s = sm ? sm[0].replace(/SAFE PICK/i,"").replace(/\*\*/g,"").replace(/[:—–-]\s*$/,"").trim() : "";
   if(s.length>70) s=s.slice(0,70).trim()+"…";
   S.lastMatch = t;
-  S.hist.unshift({t:t, s:s, ts:Date.now(), txt:text, pr:extractPred(text), fin:null, res:null});
+  S.hist.unshift({t:t, s:s, ts:Date.now(), txt:text, pr:extractPred(text), mk:extractMarkets(text), fin:null, res:null});
   S.hist = S.hist.slice(0,20);
   save(); renderHist(); if(typeof renderPreds==="function") renderPreds();
 }
+let histQ="", histF="all";
 function renderHist(){
   const h=$("histList"); h.innerHTML="";
   if(!S.hist.length){
     h.innerHTML='<small style="color:var(--muted)">Разборов пока нет — запустите первый анализ</small>'; return;
   }
   S.hist.forEach(it=>{
+    const su=String(it.s||"").toUpperCase();
+    const tag=su.startsWith("SAFE")?"SAFE":(su.startsWith("MEDIUM")?"MEDIUM":(su.startsWith("RISK")?"RISK":""));
+    if(histF!=="all"&&tag!==histF) return;
+    if(histQ&&!(String(it.t||"").toLowerCase().includes(histQ)||String(it.s||"").toLowerCase().includes(histQ))) return;
     const d=document.createElement("div"); d.className="hist";
     const l=document.createElement("div");
     const b=document.createElement("b"); b.textContent=it.t; l.appendChild(b);
-    const sm=document.createElement("small"); sm.textContent=(it.s||"SAFE: —").slice(0,80); l.appendChild(sm);
+    const dt=new Date(it.ts||Date.now());
+    const sm=document.createElement("small");
+    sm.textContent=(tag?tag+" · ":"")+(String(it.s||"").replace(new RegExp("^"+tag+"\\s*"),"")||"—").slice(0,60)+" · "+String(dt.getDate()).padStart(2,"0")+"."+String(dt.getMonth()+1).padStart(2,"0");
+    l.appendChild(sm);
     d.appendChild(l);
-    const r=document.createElement("span"); r.className="res ok"; r.textContent="✓ новый";
+    const r=document.createElement("span"); r.className="res";
+    if(it.res==="ok"){ r.classList.add("ok"); r.textContent="✓ угадан"; }
+    else if(it.res==="no"){ r.classList.add("no"); r.style.background="rgba(225,0,56,.12)"; r.style.color="var(--red)"; r.textContent="✗ мимо"; }
+    else if(tag){ r.classList.add("ok"); r.textContent="✓ "+tag; }
+    else { r.classList.add("ok"); r.textContent="✓ новый"; }
     d.appendChild(r);
     h.appendChild(d);
   });
+  if(!h.children.length){
+    h.innerHTML='<small style="color:var(--muted)">Ничего не найдено по фильтру</small>';
+  }
 }
 
-/* ---------- ручной расчёт ---------- */
+/* ---------- ручной расчёт ---------- *//* ---------- ручной расчёт ---------- */
 const F5 = ["В","П","Н","В","П"]; // демо-значения: Тоттенхэм
 const F5A= ["В","В","Н","В","Н"]; // Брайтон
 function buildForm(id, def, store){
@@ -929,14 +1026,15 @@ $("btnCalc").addEventListener("click", ()=>{
 function renderBets(){
   const L=$("betList"); L.innerHTML="";
   const st=$("betStats"); st.innerHTML="";
-  const done=S.bets.filter(b=>b.status);
+  const done=S.bets.filter(b=>b.status==="ok"||b.status==="no");
+  const pushes=S.bets.filter(b=>b.status==="push");
   const ok=done.filter(b=>b.status==="ok").length;
   const no=done.filter(b=>b.status==="no").length;
-  const stats=[["Всего",S.bets.length],["Зашло",ok],["Мимо",no],["Проход",done.length?Math.round(ok/done.length*100)+"%":"—"]];
-  stats.forEach(([n,v])=>{
+  const stats=[["Всего",S.bets.length],["Зашло",ok],["Мимо",no],["Возврат",pushes.length],["Проход",done.length?Math.round(ok/done.length*100)+"%":"—"]];
+  stats.forEach(pair=>{
     const d=document.createElement("div");
-    const b=document.createElement("b"); b.textContent=v; d.appendChild(b);
-    const s=document.createElement("span"); s.textContent=n; d.appendChild(s);
+    const b=document.createElement("b"); b.textContent=pair[1]; d.appendChild(b);
+    const s=document.createElement("span"); s.textContent=pair[0]; d.appendChild(s);
     st.appendChild(d);
   });
   if(!S.bets.length){
@@ -948,19 +1046,47 @@ function renderBets(){
     const d=document.createElement("div"); d.className="bet";
     const info=document.createElement("div"); info.className="info";
     const t=document.createElement("b"); t.textContent=b.pick+(b.odds?" · кэф "+b.odds:""); info.appendChild(t);
-    const sm=document.createElement("small"); sm.textContent=b.match+" · "+b.note.slice(0,70); info.appendChild(sm);
+    const sm=document.createElement("small"); sm.textContent=b.match+" · "+String(b.note||"").slice(0,70); info.appendChild(sm);
     d.appendChild(info);
     const stt=document.createElement("div"); stt.className="st";
-    [["ok","Зашло"],["no","Мимо"]].forEach(([k,lab])=>{
+    [["ok","Зашло",""],["no","Мимо",""],["push","Возврат","push"]].forEach(triple=>{
+      const k=triple[0], lab=triple[1], cls=triple[2];
       const btn=document.createElement("button");
       btn.textContent=lab;
-      btn.className = b.status===k ? (k==="ok"?"on-ok":"on-no") : "";
-      btn.addEventListener("click", ()=>{ b.status=b.status===k?"":k; save(); renderBets(); });
+      btn.className = b.status===k ? (k==="ok"?"on-ok":(k==="no"?"on-no":"push on")) : (cls==="push"?"push":"");
+      btn.addEventListener("click", ()=>{ b.status=b.status===k?"":k; save(); renderBets(); renderStats(); });
       stt.appendChild(btn);
     });
     d.appendChild(stt);
+    const row=document.createElement("div"); row.className="btnrow";
+    const ed=document.createElement("button"); ed.className="mini"; ed.textContent="✎ Править";
+    ed.addEventListener("click",()=>editBet(i,d));
+    const del=document.createElement("button"); del.className="mini danger"; del.textContent="✕ Удалить";
+    let armed=false;
+    del.addEventListener("click",()=>{
+      if(!armed){ armed=true; del.textContent="Точно?"; setTimeout(()=>{armed=false; del.textContent="✕ Удалить";},2200); return; }
+      S.bets.splice(i,1); save(); renderBets(); renderStats();
+    });
+    row.appendChild(ed); row.appendChild(del);
+    d.appendChild(row);
     L.appendChild(d);
   });
+}
+function editBet(i,d){
+  const b=S.bets[i]; if(!b) return;
+  d.innerHTML="";
+  const wrap=document.createElement("div"); wrap.style.width="100%";
+  const mk=(ph,v)=>{ const e=document.createElement("input"); e.placeholder=ph; e.value=v||""; e.style.width="100%"; e.style.boxSizing="border-box"; e.style.padding="9px 12px"; e.style.border="1px solid var(--line)"; e.style.borderRadius="10px"; e.style.fontSize="14px"; e.style.marginTop="5px"; return e; };
+  const i1=mk("Название матча",b.match), i2=mk("Прогноз (напр. П1, ТБ 2.5)",b.pick), i3=mk("Кэф",b.odds), i4=mk("Сумма, ₽",b.stake);
+  [i1,i2,i3,i4].forEach(e=>wrap.appendChild(e));
+  const row=document.createElement("div"); row.className="btnrow";
+  const sv=document.createElement("button"); sv.className="mini"; sv.textContent="Сохранить";
+  sv.addEventListener("click",()=>{ b.match=i1.value.trim()||b.match; b.pick=i2.value.trim()||b.pick; b.odds=i3.value.trim(); b.stake=i4.value.trim(); save(); renderBets(); renderStats(); toast("Ставка обновлена"); });
+  const cl=document.createElement("button"); cl.className="mini"; cl.textContent="Отмена";
+  cl.addEventListener("click",()=>renderBets());
+  row.appendChild(cl); row.appendChild(sv);
+  wrap.appendChild(row);
+  d.appendChild(wrap);
 }
 
 /* ---------- toast ---------- */
@@ -987,7 +1113,8 @@ function renderStats(){
   S.bets.forEach(b=>{ if(!b.ts) b.ts=Date.now(); if(b.stake===undefined) b.stake=""; });
   const done=S.bets.filter(settled);
   const ok=done.filter(b=>b.status==="ok"), no=done.filter(b=>b.status==="no");
-  const wait=S.bets.length-done.length;
+  const pushes=S.bets.filter(b=>b.status==="push");
+  const wait=S.bets.length-done.length-pushes.length;
   let profit=0, staked=0, oddsSum=0, oddsN=0;
   done.forEach(b=>{ const st=num(b.stake);
     if(st>0){ staked+=st; profit += (b.status==="ok") ? st*(num(b.odds)-1) : -st; } });
@@ -998,6 +1125,7 @@ function renderStats(){
   const tiles=$("statTiles"); tiles.innerHTML="";
   const data=[
     ["Всего",S.bets.length,""],["Зашло",ok.length,"good"],["Мимо",no.length,"bad"],
+    ["Возврат",pushes.length,""],
     ["Ждут",wait,""],["Проход",pass,""],["ROI",roi,profit>0?"good":(profit<0?"bad":"")],
     ["Прибыль",staked>0?((profit>0?"+":"")+profit.toFixed(0)+" ₽"):"—",profit>0?"good":(profit<0?"bad":"")],
     ["Ср. кэф",avgO,""],["Оборот",staked?staked.toFixed(0)+" ₽":"—",""]
@@ -1011,7 +1139,8 @@ function renderStats(){
   const order=[...done].sort((a,b)=>(b.ts||0)-(a.ts||0)).slice(0,10);
   const stEl=$("statStreak");
   if(order.length){
-    let spans="Последние результаты: ";
+    stEl.appendChild(document.createTextNode("Последние результаты: "));
+    let spans="";
     order.forEach(b=>{
       const dot=document.createElement("span");
       dot.style.color = b.status==="ok"?"var(--green)":"var(--red)";
@@ -1030,7 +1159,7 @@ function renderStats(){
   S.bets.forEach((b,i)=>{
     const row=document.createElement("div"); row.className="srow";
     const g=document.createElement("div"); g.className="grow";
-    const t=document.createElement("b"); t.textContent=b.pick+(b.odds?" · кэф "+b.odds:"")+(b.status==="ok"?" · ЗАШЛО":(b.status==="no"?" · МИМО":"")); g.appendChild(t);
+    const t=document.createElement("b"); t.textContent=b.pick+(b.odds?" · кэф "+b.odds:"")+(b.status==="ok"?" · ЗАШЛО":(b.status==="no"?" · МИМО":(b.status==="push"?" · ВОЗВРАТ":""))); g.appendChild(t);
     const sm=document.createElement("small"); sm.textContent=b.match+" · "+fmtAge(b.ts); g.appendChild(sm);
     row.appendChild(g);
     const inp=document.createElement("input"); inp.type="text"; inp.inputmode="decimal"; inp.placeholder="сумма, ₽"; inp.value=b.stake||"";
@@ -1038,6 +1167,34 @@ function renderStats(){
     row.appendChild(inp);
     L.appendChild(row);
   });
+  renderBankChart();
+}
+function renderBankChart(){
+  const box=$("bankChart"); if(!box) return;
+  box.innerHTML="";
+  const done=S.bets.filter(settled).slice().sort((a,b)=>(a.ts||0)-(b.ts||0));
+  if(done.length<2){
+    const p=document.createElement("p"); p.className="hint";
+    p.textContent=done.length? "Закройте ещё одну ставку с суммой — появится линия динамики." : "Пока нет закрытых ставок с указанной суммой.";
+    box.appendChild(p); return;
+  }
+  const pts=[0]; let acc=0;
+  done.forEach(b=>{ const st=num(b.stake);
+    if(st>0){ acc += (b.status==="ok") ? st*(num(b.odds)-1) : -st; }
+    pts.push(Math.round(acc)); });
+  const W=320,H=140,P=8;
+  const min=Math.min(0,Math.min.apply(null,pts)), max=Math.max(0,Math.max.apply(null,pts));
+  const span=(max-min)||1;
+  const X=i=> P + (W-2*P)*(i/(pts.length-1));
+  const Y=v=> P + (H-2*P)*(1-(v-min)/span);
+  let line=pts.map((v,i)=>X(i).toFixed(1)+","+Y(v).toFixed(1)).join(" ");
+  box.innerHTML='<svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none">'
+    +'<line x1="'+P+'" y1="'+Y(0).toFixed(1)+'" x2="'+(W-P)+'" y2="'+Y(0).toFixed(1)+'" stroke="var(--line)" stroke-width="1" stroke-dasharray="4 3"/>'
+    +'<polyline points="'+line+'" fill="none" stroke="'+(acc>=0?"var(--green)":"var(--red)")+'" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>'
+    +'</svg>';
+  const cap=document.createElement("small"); cap.style.color="var(--muted)";
+  cap.textContent="Итог: "+(acc>0?"+":"")+acc.toFixed(0)+" ₽ по "+done.length+" закрытым ставкам";
+  box.appendChild(cap);
 }
 $("btnResetStats").addEventListener("click", ()=>{
   if(!S.bets.length) return;
@@ -1077,6 +1234,8 @@ $("btnBankCalc").addEventListener("click", ()=>{
     p.textContent = pct<=5 ? "Флэт до 5% — консервативно и безопасно." : "Флэт больше 5% — высокий риск быстрого обнуления банка.";
     if(pct>5) p.style.color="var(--red)";
     out.appendChild(p);
+    const cb=document.getElementById("btnCalcToBets");
+    cb.style.display="block"; cb.dataset.stake=st.toFixed(0); cb.dataset.pick="Флэт "+pct+"%"; cb.dataset.odds="";
   } else {
     const k=num($("kOdds").value), p=num($("kProb").value)/100;
     S.kOdds=$("kOdds").value; S.kProb=$("kProb").value;
@@ -1191,7 +1350,7 @@ function pushHist(text){
   let s = sm ? sm[0].replace(/SAFE PICK/i,"").replace(/\*\*/g,"").replace(/[:—–-]\s*$/,"").trim() : "";
   if(s.length>70) s=s.slice(0,70).trim()+"…";
   S.lastMatch = t;
-  S.hist.unshift({t:t, s:s, ts:Date.now(), txt:text, pr:extractPred(text), fin:null, res:null});
+  S.hist.unshift({t:t, s:s, ts:Date.now(), txt:text, pr:extractPred(text), mk:extractMarkets(text), fin:null, res:null});
   S.hist = S.hist.slice(0,20);
   save(); renderHist(); if(typeof renderPreds==="function") renderPreds();
 }
@@ -1400,6 +1559,10 @@ function runSplash(){
       const p=extractPred(it.txt);
       if(p){ it.pr=p; ch=true; }
     }
+    if(!it.mk && typeof extractMarkets==="function"){
+      const mk=extractMarkets(it.txt);
+      if(mk&&mk.length){ it.mk=mk; ch=true; }
+    }
   });
   if(ch) save();
 })();
@@ -1454,6 +1617,64 @@ function extractPred(text){
     return {p1:p1,x:px,p2:p2};
   }catch(e){ return null; }
 }
+function extractMarkets(text){
+  try{
+    const out=[]; if(!text) return out;
+    const i3=text.search(/Этап\s*3|ЭТАП\s*3/i);
+    if(i3<0) return out;
+    let seg=text.slice(i3,i3+6000);
+    const i4=seg.search(/Этап\s*4|ЭТАП\s*4/i);
+    if(i4>0) seg=seg.slice(0,i4);
+    const seen={};
+    seg.split(/\n/).forEach(raw=>{
+      let L=String(raw).replace(/\*\*/g,"").trim();
+      if(!L) return;
+      if(/от\s*банка|флэт/i.test(L)) return;
+      if(!/%/.test(L)) return;
+      const pm=L.match(/(\d{1,3})\s*%/);
+      if(!pm) return;
+      const pct=parseFloat(pm[1]);
+      if(!isFinite(pct)||pct<5||pct>99) return;
+      const lower=L.toLowerCase();
+      let kind=null;
+      if(/углов/.test(lower)) kind='corners';
+      else if(/инд\.|индивидуальн/.test(lower)) kind='itotal';
+      else if(/1-?й\s*тайм|первого\s*тайм/.test(lower)) kind='htotal';
+      else if(/тотал/.test(lower)) kind='total';
+      if(!kind) return;
+      const dm=lower.match(/(больше|тб|меньше|тм)/);
+      if(!dm) return;
+      const dir=/больше|тб/.test(dm[1])?'ТБ':'ТМ';
+      const after=L.slice(lower.indexOf(dm[1]));
+      const nm2=after.match(/(\d+(?:[.,]\d)?)/);
+      if(!nm2) return;
+      const line=parseFloat(nm2[1].replace(",","."));
+      if(!isFinite(line)) return;
+      let label="";
+      let team=null;
+      if(kind==='itotal'){
+        const teams=(text.match(/Команды:[^\n]*/i)||[""])[0].replace(/Команды:/i,"").replace(/\*\*/g,"");
+        const parts=teams.split(/\s+vs\.?\s+|\s+—\s+|\s+-\s+/i).map(x=>x.trim()).filter(Boolean);
+        parts.forEach((p,pi)=>{ if(p&&lower.includes(p.toLowerCase().slice(0,6))) team=pi; });
+        label='Инд. тотал'+(team!==null&&parts[team]?' ('+parts[team]+')':'')+': '+dir+' '+line;
+      }
+      else if(kind==='htotal') label='Тотал 1-го тайма: '+dir+' '+line;
+      else if(kind==='corners') label='Угловые: '+dir+' '+line;
+      else label='Тотал матча: '+dir+' '+line;
+      const key=label.toLowerCase();
+      if(seen[key]) return;
+      seen[key]=1;
+      out.push({name:label,pct:pct,kind:kind,dir:dir,line:line,team:team});
+    });
+    out.sort((a,b)=>b.pct-a.pct);
+    return out.slice(0,10);
+  }catch(e){ return []; }
+}
+function parseScore(s){
+  const m=String(s||"").trim().match(/^\s*(\d{1,2})\s*[:\-—–]\s*(\d{1,2})\s*$/);
+  if(!m) return null;
+  return {h:+m[1], a:+m[2]};
+}
 function renderPreds(){
   const list=document.getElementById("predList"),tiles=document.getElementById("predTiles");
   if(!list||!tiles) return;
@@ -1469,7 +1690,7 @@ function renderPreds(){
   list.innerHTML="";
   if(!items.length){
     const p=document.createElement("small"); p.style.color="var(--muted)";
-    p.textContent="Прогнозов пока нет — запустите разбор, вероятности П1/Х/П2 из Этапа 3 появятся здесь"; list.appendChild(p); return;
+    p.textContent="Прогнозов пока нет — запустите разбор, вероятности из Этапа 3 появятся здесь"; list.appendChild(p); return;
   }
   items.forEach(it=>{
     const h=S.hist.indexOf(it);
@@ -1481,6 +1702,11 @@ function renderPreds(){
     if(it.pr.x!==null)probs.push("X "+fmtP(it.pr.x));
     if(it.pr.p2!==null)probs.push("П2 "+fmtP(it.pr.p2));
     const sm=document.createElement("small"); sm.textContent=probs.join(" · ")||"вероятности не распознаны"; l.appendChild(sm);
+    const mk=it.mk||[];
+    if(mk.length){
+      const mb=document.createElement("small"); mb.style.color="var(--muted)";
+      mb.textContent="Лучший рынок: "+mk[0].name+" — "+fmtP(mk[0].pct); l.appendChild(mb);
+    }
     if(it.res){
       const st=document.createElement("small");
       st.style.color = it.res==="ok"?"var(--green)":"var(--red)";
@@ -1488,48 +1714,159 @@ function renderPreds(){
       l.appendChild(st);
     }
     d.appendChild(l);
+    const bars=document.createElement("div"); bars.style.marginTop="6px";
+    [["П1",it.pr.p1],["X",it.pr.x],["П2",it.pr.p2]].forEach(pair=>{
+      const lab=pair[0], v=pair[1];
+      if(v===null||v===undefined) return;
+      const all=[it.pr.p1,it.pr.x,it.pr.p2].filter(x=>x!==null);
+      const best=all.length&&v===Math.max.apply(null,all);
+      const row=document.createElement("div");
+      row.className="predbar"+(best?" best":"");
+      const la=document.createElement("span"); la.className="lab"; la.textContent=lab;
+      const tr=document.createElement("span"); tr.className="trk";
+      const ii=document.createElement("i"); ii.style.width=Math.min(100,Math.max(0,v))+"%"; tr.appendChild(ii);
+      const pv=document.createElement("span"); pv.className="pv"; pv.textContent=fmtP(v);
+      row.appendChild(la); row.appendChild(tr); row.appendChild(pv);
+      bars.appendChild(row);
+    });
+    d.appendChild(bars);
     if(!it.res){
       const inp=document.createElement("input"); inp.placeholder="Финальный счёт, напр. 2:1";
       inp.style.width="100%"; inp.style.boxSizing="border-box"; inp.style.padding="10px 12px";
-      inp.style.border="1px solid var(--line)"; inp.style.borderRadius="10px"; inp.style.fontSize="15px"; inp.style.marginTop="6px";
+      inp.style.border="1px solid var(--line)"; inp.style.borderRadius="10px"; inp.style.fontSize="15px"; inp.style.marginTop="8px";
+      const row2=document.createElement("div"); row2.style.display="flex"; row2.style.gap="6px"; row2.style.marginTop="6px";
+      const h1=document.createElement("input"); h1.placeholder="1-й тайм, 1:0"; h1.style.flex="1"; h1.style.minWidth="0";
+      const cr=document.createElement("input"); cr.placeholder="угловые, 11:7"; cr.style.flex="1"; cr.style.minWidth="0";
+      [h1,cr].forEach(x=>{ x.style.padding="9px 12px"; x.style.border="1px solid var(--line)"; x.style.borderRadius="10px"; x.style.fontSize="14px"; x.style.boxSizing="border-box"; row2.appendChild(x); });
       const btn=document.createElement("button"); btn.className="btn"; btn.textContent="Проверить счёт";
       btn.style.width="100%"; btn.style.boxSizing="border-box"; btn.style.marginTop="8px";
-      btn.addEventListener("click",()=>applyPredResult(h,inp.value));
-      d.appendChild(inp); d.appendChild(btn);
+      btn.addEventListener("click",()=>applyPredResult(h,inp.value,h1.value,cr.value));
+      d.appendChild(inp); d.appendChild(row2); d.appendChild(btn);
     } else {
       const rb=document.createElement("button"); rb.className="btn ghost"; rb.style.marginTop="6px"; rb.textContent="Изменить результат";
-      rb.addEventListener("click",()=>{ it.res=null; save(); renderPreds(); });
+      rb.addEventListener("click",()=>{ it.res=null; it.fin=null; it.mkv=null; save(); renderPreds(); });
       d.appendChild(rb);
+    }
+    if(it.res && it.mkv && it.mkv.length){
+      const bx=document.createElement("div"); bx.style.marginTop="6px";
+      it.mkv.forEach(m=>{
+        const r2=document.createElement("div"); r2.className="mktrow";
+        const g2=document.createElement("span"); g2.className="grow"; g2.textContent=m.name;
+        const v2=document.createElement("b");
+        if(m.res==="ok"){ v2.textContent="✓ угадан"; v2.style.color="var(--green)"; }
+        else if(m.res==="no"){ v2.textContent="✗ мимо"; v2.style.color="var(--red)"; }
+        else { v2.textContent="нет данных"; v2.className="mkt-na"; }
+        r2.appendChild(g2); r2.appendChild(v2); bx.appendChild(r2);
+      });
+      d.appendChild(bx);
     }
     list.appendChild(d);
   });
 }
-function applyPredResult(idx,val){
+function applyPredResult(idx,val,halfV,corV){
   const it=S.hist[idx]; if(!it||!it.pr) return;
-  const m=val.trim().match(/^\s*(\d{1,2})\s*[:\-—–]\s*(\d{1,2})\s*$/);
-  if(!m){ toast("Введите счёт в формате 2:1"); return; }
-  const hg=+m[1], ag=+m[2];
+  const sc=parseScore(val);
+  if(!sc){ toast("Введите счёт в формате 2:1"); return; }
+  const hg=sc.h, ag=sc.a;
   const actual = hg>ag?"П1":(hg===ag?"X":"П2");
   const cand=[["П1",it.pr.p1],["X",it.pr.x],["П2",it.pr.p2]].filter(c=>c[1]!==null);
   cand.sort((p,q)=>q[1]-p[1]);
   const top=cand.length?cand[0][0]:null;
   it.fin=hg+":"+ag;
   it.res=(top===actual)?"ok":"no";
-  // автосверка ставок из этого же разбора
+  const mk=it.mk||[];
+  const half=parseScore(halfV);
+  let corners=null;
+  const cm=String(corV||"").trim().match(/^\s*(\d{1,2})\s*[:\-—–]\s*(\d{1,2})\s*$/);
+  if(cm) corners=(+cm[1])+(+cm[2]);
+  const parts=String(it.t||"").split(/\s+—\s+|\s+vs\.?\s+/i).map(x=>x.trim());
+  it.mkv=mk.map(m=>{
+    let res="na";
+    if(m.kind==="total") res=(m.dir==="ТБ")?((hg+ag)>m.line?"ok":"no"):((hg+ag)<m.line?"ok":"no");
+    else if(m.kind==="htotal"){ if(!half) return {name:m.name,res:"na"}; const tot=half.h+half.a; res=(m.dir==="ТБ")?(tot>m.line?"ok":"no"):(tot<m.line?"ok":"no"); }
+    else if(m.kind==="corners"){ if(corners===null) return {name:m.name,res:"na"}; res=(m.dir==="ТБ")?(corners>m.line?"ok":"no"):(corners<m.line?"ok":"no"); }
+    else if(m.kind==="itotal"){ if(m.team===null||m.team===undefined||!parts[m.team]) return {name:m.name,res:"na"}; const tot=(m.team===0)?hg:ag; res=(m.dir==="ТБ")?(tot>m.line?"ok":"no"):(tot<m.line?"ok":"no"); }
+    return {name:m.name,res:res};
+  });
+  if(half) it.hfin=half.h+":"+half.a;
+  if(corners!==null) it.corners=corners;
   let auto=0;
-  S.bets.forEach(b=>{
-    if(b.status||!b.match) return;
-    const m1=String(b.match), m2=String(it.t||"");
+  S.bets.forEach(bt=>{
+    if(bt.status||!bt.match) return;
+    const m1=String(bt.match), m2=String(it.t||"");
     const same = m1===m2 || (m1.split(/\s+—\s+|\s+vs\.?\s+/i)[0]&&m2.includes(m1.split(/\s+—\s+|\s+vs\.?\s+/i)[0]));
     if(!same) return;
-    const p=String(b.pick||"").toUpperCase();
-    const want = /X1|П1|^1\b/.test(p)?"П1" : /X2|П2|^2\b/.test(p)?"П2" : /^(X|НИЧЬ)/.test(p)?"X" : null;
-    if(want&&want===actual){ b.status="ok"; auto++; }
-    else if(want){ b.status="no"; auto++; }
+    const txt=(String(bt.pick||"")+" "+String(bt.note||"")).toUpperCase();
+    const want = /X1|П1|^1\b/.test(txt)?"П1" : /X2|П2|^2\b/.test(txt)?"П2" : /\bX\b|НИЧЬ/.test(txt)?"X" : null;
+    let hit=null;
+    if(want&&want===actual) hit="ok"; else if(want) hit="no";
+    if(!hit){
+      const tb=txt.match(/Т\s*Б\s*([0-9](?:[.,][05])?)/), tm=txt.match(/Т\s*М\s*([0-9](?:[.,][05])?)/);
+      if(tb) hit = (hg+ag) > parseFloat(tb[1].replace(",",".")) ? "ok":"no";
+      else if(tm) hit = (hg+ag) < parseFloat(tm[1].replace(",",".")) ? "ok":"no";
+    }
+    if(!hit && half){
+      const t1=txt.match(/ТАЙМ[\s\S]{0,20}?(Т\s*([БМ])\s*([0-9](?:[.,][05])?))/);
+      if(t1){ const th=parseFloat(t1[3].replace(",",".")); const tot=half.h+half.a;
+        hit = t1[2]==="Б" ? (tot>th?"ok":"no") : (tot<th?"ok":"no"); }
+    }
+    if(!hit && corners!==null){
+      const cb=txt.match(/УГЛОВ[\s\S]{0,40}?(Т\s*([БМ])\s*([0-9](?:[.,][05])?))/);
+      if(cb){ const th=parseFloat(cb[3].replace(",","."));
+        hit = cb[2]==="Б" ? (corners>th?"ok":"no") : (corners<th?"ok":"no"); }
+    }
+    if(hit){ bt.status=hit; auto++; }
   });
   save(); renderPreds(); renderBets(); renderStats();
-  toast((it.res==="ok"?"Прогноз угадан ✔ (":"Прогноз не угадан — исход "+actual+". (")+(auto?"ставок отмечено автоматически: "+auto:"")+")");
+  toast((it.res==="ok"?"Прогноз угадан ✔ (":"Прогноз не угадан — исход "+actual+". (")+(auto?"ставок отмечено: "+auto:"")+")");
 }
+/* ---------- бэкап ---------- */
+$("btnBakSave").addEventListener("click", ()=>{
+  const data=JSON.stringify({app:"DenOneBetAI", v:"31.12.10", ts:Date.now(), data:S});
+  const blob=new Blob([data],{type:"application/json"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="denonebet_backup_"+new Date().toISOString().slice(0,10)+".json";
+  document.body.appendChild(a); a.click(); a.remove();
+  toast("Бэкап скачан");
+});
+$("bakFile").addEventListener("change", e=>{
+  const f=e.target.files[0]; if(!f) return;
+  const r=new FileReader();
+  r.onload=()=>{
+    try{
+      const o=JSON.parse(String(r.result));
+      const d=(o&&o.data)?o.data:o;
+      if(!d||typeof d!=="object"||!("bets" in d)||!("hist" in d)) throw new Error("bad");
+      ["provider","apiUrl","model","key","theme","prompt","bets","hist","partners","dev","bank","flatPct","kOdds","kProb","calcMode"].forEach(k=>{ if(k in d) S[k]=d[k]; });
+      if(!Array.isArray(S.bets)) S.bets=[];
+      if(!Array.isArray(S.hist)) S.hist=[];
+      save();
+      toast("Данные восстановлены — перезагружаю…");
+      setTimeout(()=>location.reload(),900);
+    }catch(err){ toast("Файл повреждён — это не бэкап DenOneBet"); }
+    e.target.value="";
+  };
+  r.readAsText(f);
+});
+/* ---------- калькулятор → трекер ---------- */
+$("btnCalcToBets").addEventListener("click", ()=>{
+  const b=document.getElementById("btnCalcToBets");
+  const st=parseFloat(b.dataset.stake||"0");
+  if(!(st>0)){ toast("Сначала рассчитайте ставку"); return; }
+  S.bets.unshift({match:S.lastMatch||"Калькулятор", pick:b.dataset.pick||"Ставка", note:"Из калькулятора банка", odds:b.dataset.odds||"", stake:String(Math.round(st)), status:"", ts:Date.now()});
+  save(); renderBets(); renderStats();
+  toast("Ставка добавлена в трекер");
+});
+/* ---------- поиск и фильтр разборов ---------- */
+$("histSearch").addEventListener("input", ()=>{ histQ=$("histSearch").value.trim().toLowerCase(); renderHist(); });
+document.querySelectorAll(".histbar button").forEach(b=>{
+  b.addEventListener("click", ()=>{
+    histF=b.dataset.hf;
+    document.querySelectorAll(".histbar button").forEach(x=>x.classList.toggle("on",x===b));
+    renderHist();
+  });
+});
 renderPreds();
 </script>
 </body>
